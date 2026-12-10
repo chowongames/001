@@ -557,4 +557,2202 @@
   <div class="clock-widget">
     <div class="clock-ring">
       <svg viewBox="0 0 36 36">
-        <circle cx="18" cy
+        <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(128,128,128,0.2)" stroke-width="3.5" />
+        <circle id="clockArc" cx="18" cy="18" r="14" fill="none" stroke="currentColor" stroke-width="3.5"
+                stroke-dasharray="88" stroke-dashoffset="88" stroke-linecap="round" />
+      </svg>
+      <span class="clock-day" id="dayText">월</span>
+    </div>
+    <div class="speed-group">
+      <button class="spd-btn active" data-spd="1">1x</button>
+      <button class="spd-btn" data-spd="3">3x</button>
+      <button class="spd-btn" id="weekJumpBtn">주간분기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 이종 수단 환승 연결 확인 팝업 -->
+<div class="transfer-modal" id="transferModal">
+  <div class="transfer-text" id="transferQuestion">
+    기존 정류장과 환승이 되도록 설계하시겠습니까?
+  </div>
+  <div class="transfer-actions">
+    <button class="btn-secondary" id="btnNoTransfer">별도 커버리지 운영</button>
+    <button class="btn-primary" id="btnLinkTransfer">환승 허브 연결</button>
+  </div>
+</div>
+
+<!-- 주간 도시 발전 3갈래 전략 분기 모달 -->
+<div class="branch-overlay" id="branchOverlay">
+  <div class="branch-box">
+    <div class="branch-header">
+      <h3 id="branchWeekTitle">1주차 도시계획위원회 정기 분기</h3>
+      <p>이번 주 도시 성장 방향과 신규 교통 노선 정책을 선택하세요.</p>
+    </div>
+    <div class="branch-cards" id="branchCards"></div>
+  </div>
+</div>
+
+<!-- NPC 코호트 인스펙터 -->
+<div class="npc-inspector" id="npcInspector">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <strong style="font-size:13.5px;" id="npcTitle">소권역 시민</strong>
+    <button class="close-btn" id="closeNpc" title="닫기 (ESC)">✕</button>
+  </div>
+  <div class="chain-pill" id="npcChainText">소권역 → 중앙 상업지구 → 귀가</div>
+  <div style="font-size:12px;line-height:1.45;color:var(--muted);" id="npcFeedbackText"></div>
+</div>
+
+<!-- 중앙 토스트 -->
+<div class="toast" id="toast"></div>
+
+<!-- 하단 노선 편성 -->
+<div class="bottom-area">
+  <div class="line-panel" id="linePanel">
+    <div class="panel-header">
+      <span id="panelLineTitle">버스 01</span>
+      <div class="panel-header-actions">
+        <button class="undo-btn" id="undoStopBtn">마지막 역 제거</button>
+        <button class="close-btn" id="closePanel" title="닫기 (ESC)">✕</button>
+      </div>
+    </div>
+    <div class="sliders">
+      <div class="slider-box">
+        <label>배차 간격 <span id="lblHeadway">16분</span></label>
+        <input type="range" id="rngHeadway" min="2" max="20" step="1" value="16" />
+      </div>
+      <div class="slider-box">
+        <label>기본 요금 <span id="lblFare">1,800원</span></label>
+        <input type="range" id="rngFare" min="500" max="3500" step="100" value="1800" />
+      </div>
+    </div>
+    <div class="panel-tip">
+      지도 위 노선을 클릭해 선택하고, <b>역 사이를 드래그하거나 더블클릭</b>해 중간역을 신설하세요. (ESC: 취소)
+    </div>
+  </div>
+
+  <div class="palette-dock" id="paletteDock"></div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  // =========================================================================
+  // 1. 절차적 펜타토닉 사운드 엔진 (Web Audio API)
+  // =========================================================================
+  class ProceduralAudio {
+    constructor() {
+      this.ctx = null;
+      this.enabled = true;
+      this.scale = [293.66, 329.63, 369.99, 440.00, 493.88, 587.33, 659.25, 739.99, 880.00];
+    }
+    init() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+    }
+    playPluck(idx = 0, dur = 0.4, type = 'sine', peak = 0.12) {
+      if (!this.enabled) return;
+      this.init();
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(this.scale[idx % this.scale.length], now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(peak, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+    playAutoMerge() {
+      this.playPluck(2, 0.3, 'sine', 0.12);
+      setTimeout(() => this.playPluck(4, 0.38, 'sine', 0.12), 75);
+    }
+    playTransferPrompt() {
+      this.playPluck(3, 0.35, 'triangle', 0.11);
+      setTimeout(() => this.playPluck(5, 0.45, 'triangle', 0.11), 90);
+    }
+    playBranchChoose() {
+      [0, 2, 4, 7].forEach((n, i) => setTimeout(() => this.playPluck(n, 0.75, 'sine', 0.11), i * 80));
+    }
+    playCancel() {
+      this.playPluck(1, 0.16, 'triangle', 0.06);
+    }
+    playTick() {
+      this.playPluck(6, 0.06, 'sine', 0.04);
+    }
+  }
+  const audio = new ProceduralAudio();
+
+  // =========================================================================
+  // 2. 좌표 변환 & 기하학 유틸 (유기적 다각형 + 보로노이 커버리지 분할)
+  // =========================================================================
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const toPx = (nx, ny) => ({
+    x: W * (0.08 + nx * 0.84),
+    y: H * (0.15 + ny * 0.68)
+  });
+
+  const toNorm = (px, py) => ({
+    nx: (px / W - 0.08) / 0.84,
+    ny: (py / H - 0.15) / 0.68
+  });
+
+  function distToSegment(px, py, ax, ay, bx, by) {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    let t = 0;
+    if (lenSq > 0) {
+      t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+    }
+    const projX = ax + t * abx;
+    const projY = ay + t * aby;
+    return { dist: Math.hypot(px - projX, py - projY), t, projX, projY };
+  }
+
+  function pointInPolygon(nx, ny, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i].nx, yi = poly[i].ny;
+      const xj = poly[j].nx, yj = poly[j].ny;
+      const intersect = ((yi > ny) !== (yj > ny)) &&
+        (nx < (xj - xi) * (ny - yi) / ((yj - yi) || 1e-9) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function traceRoundedPolygon(c, pts, radius = 26) {
+    const n = pts.length;
+    if (n < 3) return;
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const prev = pts[(i - 1 + n) % n];
+      const curr = pts[i];
+      const next = pts[(i + 1) % n];
+
+      const v1x = prev.x - curr.x, v1y = prev.y - curr.y;
+      const v2x = next.x - curr.x, v2y = next.y - curr.y;
+      const len1 = Math.hypot(v1x, v1y) || 1;
+      const len2 = Math.hypot(v2x, v2y) || 1;
+      const r = Math.min(radius, len1 * 0.36, len2 * 0.36);
+
+      const p1x = curr.x + (v1x / len1) * r;
+      const p1y = curr.y + (v1y / len1) * r;
+      const p2x = curr.x + (v2x / len2) * r;
+      const p2y = curr.y + (v2y / len2) * r;
+
+      if (i === 0) c.moveTo(p1x, p1y);
+      else c.lineTo(p1x, p1y);
+      c.quadraticCurveTo(curr.x, curr.y, p2x, p2y);
+    }
+    c.closePath();
+  }
+
+  // Sutherland-Hodgman 반평면 절단 (볼록 유기적 다각형 내 보로노이 분할)
+  function clipPolygonByBisector(poly, seedA, seedB) {
+    const mx = (seedA.nx + seedB.nx) / 2;
+    const my = (seedA.ny + seedB.ny) / 2;
+    const vx = seedA.nx - seedB.nx;
+    const vy = seedA.ny - seedB.ny;
+    if (Math.hypot(vx, vy) < 1e-6) return poly;
+
+    const isInside = p => (p.nx - mx) * vx + (p.ny - my) * vy >= 0;
+    const intersect = (a, b) => {
+      const dx = b.nx - a.nx;
+      const dy = b.ny - a.ny;
+      const denom = dx * vx + dy * vy;
+      if (Math.abs(denom) < 1e-9) return a;
+      const t = ((mx - a.nx) * vx + (my - a.ny) * vy) / denom;
+      return { nx: a.nx + t * dx, ny: a.ny + t * dy };
+    };
+
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const curr = poly[i];
+      const prev = poly[(i + poly.length - 1) % poly.length];
+      const currIn = isInside(curr);
+      const prevIn = isInside(prev);
+      if (currIn) {
+        if (!prevIn) out.push(intersect(prev, curr));
+        out.push(curr);
+      } else if (prevIn) {
+        out.push(intersect(prev, curr));
+      }
+    }
+    return out;
+  }
+
+  function polygonArea(poly) {
+    if (poly.length < 3) return 0;
+    let area = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const j = (i + 1) % poly.length;
+      area += poly[i].nx * poly[j].ny - poly[j].nx * poly[i].ny;
+    }
+    return Math.abs(area) * 0.5;
+  }
+
+  function polygonCentroid(poly) {
+    if (poly.length === 0) return { nx: 0, ny: 0 };
+    let area = 0, cx = 0, cy = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const j = (i + 1) % poly.length;
+      const cross = poly[i].nx * poly[j].ny - poly[j].nx * poly[i].ny;
+      area += cross;
+      cx += (poly[i].nx + poly[j].nx) * cross;
+      cy += (poly[i].ny + poly[j].ny) * cross;
+    }
+    if (Math.abs(area) < 1e-7) {
+      let sx = 0, sy = 0;
+      poly.forEach(p => { sx += p.nx; sy += p.ny; });
+      return { nx: sx / poly.length, ny: sy / poly.length };
+    }
+    return { nx: cx / (3 * area), ny: cy / (3 * area) };
+  }
+
+  function getZoneBounds(zone) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    zone.polygon.forEach(p => {
+      if (p.nx < minX) minX = p.nx;
+      if (p.nx > maxX) maxX = p.nx;
+      if (p.ny < minY) minY = p.ny;
+      if (p.ny > maxY) maxY = p.ny;
+    });
+    return { minX, maxX, minY, maxY };
+  }
+
+  function computeZoneSubCatchments(zone, extraGhostStop = null) {
+    const basePoly = zone.polygon;
+    const stopsInZone = stations.filter(s => s.zoneId === zone.id);
+    const allSeeds = extraGhostStop ? [...stopsInZone, extraGhostStop] : [...stopsInZone];
+
+    if (allSeeds.length === 0) {
+      return [{ station: null, poly: basePoly, ratio: 1.0, centroid: { nx: zone.nx, ny: zone.ny } }];
+    }
+
+    const totalArea = polygonArea(basePoly);
+    return allSeeds.map((seed, idx) => {
+      let cell = [...basePoly];
+      allSeeds.forEach((other, oIdx) => {
+        if (idx !== oIdx) cell = clipPolygonByBisector(cell, seed, other);
+      });
+      const area = polygonArea(cell);
+      return {
+        station: seed,
+        poly: cell,
+        ratio: totalArea > 0 ? Math.max(0.04, area / totalArea) : (1 / allSeeds.length),
+        centroid: cell.length >= 3 ? polygonCentroid(cell) : { nx: seed.nx, ny: seed.ny }
+      };
+    });
+  }
+
+  // =========================================================================
+  // 3. 자연스러운 유기적 다각형 도시 권역, 도로망, 정류장, 노선 데이터
+  // =========================================================================
+  const zones = [
+    {
+      id: 'RES1', name: '북서 구릉 주거지', category: 'RESIDENTIAL', unlocked: true,
+      nx: 0.22, ny: 0.26,
+      polygon: [
+        { nx: 0.06, ny: 0.17 },
+        { nx: 0.21, ny: 0.09 },
+        { nx: 0.35, ny: 0.16 },
+        { nx: 0.37, ny: 0.32 },
+        { nx: 0.24, ny: 0.43 },
+        { nx: 0.08, ny: 0.36 }
+      ],
+      dayFill: '#dcead7', dayStroke: '#96bf8c', buildColor: '#568759',
+      nightFill: '#203024', nightStroke: '#3b5942',
+      level: 1, maxLevel: 5, basePop: 2400
+    },
+    {
+      id: 'COM1', name: '중앙 상업지구', category: 'COMMERCIAL', unlocked: true,
+      nx: 0.52, ny: 0.49,
+      polygon: [
+        { nx: 0.43, ny: 0.38 },
+        { nx: 0.56, ny: 0.34 },
+        { nx: 0.64, ny: 0.45 },
+        { nx: 0.62, ny: 0.60 },
+        { nx: 0.49, ny: 0.65 },
+        { nx: 0.40, ny: 0.54 }
+      ],
+      dayFill: '#f7e8c8', dayStroke: '#e0be7b', buildColor: '#d49422',
+      nightFill: '#362d1e', nightStroke: '#634f2e',
+      level: 1, maxLevel: 6, basePop: 1400
+    },
+    {
+      id: 'BIZ1', name: '동남 업무지구', category: 'BUSINESS', unlocked: false,
+      nx: 0.84, ny: 0.69,
+      polygon: [
+        { nx: 0.74, ny: 0.52 },
+        { nx: 0.90, ny: 0.50 },
+        { nx: 0.96, ny: 0.67 },
+        { nx: 0.87, ny: 0.87 },
+        { nx: 0.72, ny: 0.78 }
+      ],
+      dayFill: '#f5dcd8', dayStroke: '#de9f96', buildColor: '#c75242',
+      nightFill: '#36211f', nightStroke: '#663833',
+      level: 1, maxLevel: 6, basePop: 2800
+    },
+    {
+      id: 'NEW1', name: '남서 신도시 주거', category: 'RESIDENTIAL', unlocked: false,
+      nx: 0.21, ny: 0.73,
+      polygon: [
+        { nx: 0.05, ny: 0.61 },
+        { nx: 0.21, ny: 0.55 },
+        { nx: 0.34, ny: 0.64 },
+        { nx: 0.36, ny: 0.81 },
+        { nx: 0.22, ny: 0.90 },
+        { nx: 0.07, ny: 0.82 }
+      ],
+      dayFill: '#dce6f2', dayStroke: '#9ab7de', buildColor: '#4875a6',
+      nightFill: '#1e2836', nightStroke: '#374c66',
+      level: 1, maxLevel: 6, basePop: 3600
+    },
+    {
+      id: 'OUT1', name: '북동 테크노밸리', category: 'MIXED', unlocked: false,
+      nx: 0.84, ny: 0.25,
+      polygon: [
+        { nx: 0.73, ny: 0.14 },
+        { nx: 0.90, ny: 0.10 },
+        { nx: 0.97, ny: 0.24 },
+        { nx: 0.88, ny: 0.40 },
+        { nx: 0.72, ny: 0.34 }
+      ],
+      dayFill: '#e7dff2', dayStroke: '#b9a2d9', buildColor: '#795ea1',
+      nightFill: '#282133', nightStroke: '#4c3c63',
+      level: 1, maxLevel: 5, basePop: 3000
+    }
+  ];
+  const getZone = id => zones.find(z => z.id === id);
+
+  // 각 권역의 정확한 무게중심 보정
+  zones.forEach(z => {
+    const c = polygonCentroid(z.polygon);
+    z.nx = c.nx;
+    z.ny = c.ny;
+  });
+
+  const arterialRoads = [
+    { id: 'R_RES1_COM1', zA: 'RES1', zB: 'COM1', cap: 900, carVol: 700, speedRatio: 0.45 },
+    { id: 'R_NEW1_COM1', zA: 'NEW1', zB: 'COM1', cap: 1200, carVol: 0, speedRatio: 1.0 },
+    { id: 'R_COM1_BIZ1', zA: 'COM1', zB: 'BIZ1', cap: 1300, carVol: 0, speedRatio: 1.0, bridge: true },
+    { id: 'R_RES1_OUT1', zA: 'RES1', zB: 'OUT1', cap: 1100, carVol: 0, speedRatio: 1.0, bridge: true },
+    { id: 'R_OUT1_BIZ1', zA: 'OUT1', zB: 'BIZ1', cap: 1200, carVol: 0, speedRatio: 1.0 },
+    { id: 'R_RES1_NEW1', zA: 'RES1', zB: 'NEW1', cap: 1000, carVol: 0, speedRatio: 1.0 }
+  ];
+
+  const carPool = Array.from({ length: 140 }, (_, i) => ({
+    t: (i * 0.137) % 1,
+    dir: i % 2 === 0 ? 1 : -1,
+    laneOffset: (i % 2 === 0 ? -3.2 : 3.2),
+    baseSpd: 0.11 + (i % 5) * 0.012
+  }));
+
+  let stations = [
+    { id: 'ST_1', zoneId: 'RES1', nx: 0.21, ny: 0.26, superMode: 'BUS', lines: ['L1'], linkedTransferIds: [], queueLoad: 0 },
+    { id: 'ST_2', zoneId: 'COM1', nx: 0.52, ny: 0.49, superMode: 'BUS', lines: ['L1'], linkedTransferIds: [], queueLoad: 0 }
+  ];
+  let stationSeq = 3;
+
+  const transitLines = [
+    {
+      id: 'L1', short: '버스 01', name: '버스 01 (자유 노선 · 완행/급행)', superMode: 'BUS', modeKey: 'BUS_LOCAL',
+      unlocked: true, color: '#16a34a', width: 5, capPerHour: 1300,
+      stationIds: ['ST_1', 'ST_2'], headway: 16, fare: 1800,
+      segTravelMin: {}, segLoad: {}, stopDwellSec: {}, vehicles: []
+    },
+    {
+      id: 'L2', short: '버스 02', name: '버스 02 (별도 급행·분산용)', superMode: 'BUS', modeKey: 'BUS_TRUNK',
+      unlocked: true, color: '#0ea5e9', width: 5.5, capPerHour: 1800,
+      stationIds: [], headway: 10, fare: 1400,
+      segTravelMin: {}, segLoad: {}, stopDwellSec: {}, vehicles: []
+    },
+    {
+      id: 'L3', short: '간선 03', name: '간선 03 (대용량 간선버스)', superMode: 'BUS', modeKey: 'BUS_TRUNK',
+      unlocked: false, color: '#2563eb', width: 6.5, capPerHour: 2800,
+      stationIds: [], headway: 8, fare: 1500,
+      segTravelMin: {}, segLoad: {}, stopDwellSec: {}, vehicles: []
+    },
+    {
+      id: 'L4', short: '지하철 1', name: '지하철 1호선 (도로정체 무관 · 대량수송)', superMode: 'SUBWAY', modeKey: 'SUBWAY',
+      unlocked: false, color: '#f97316', width: 8.5, capPerHour: 6500,
+      stationIds: [], headway: 6, fare: 1700,
+      segTravelMin: {}, segLoad: {}, stopDwellSec: {}, vehicles: []
+    },
+    {
+      id: 'L5', short: '지하철 2', name: '지하철 2호선 (광역 급행축용)', superMode: 'SUBWAY', modeKey: 'SUBWAY',
+      unlocked: false, color: '#8b5cf6', width: 8.5, capPerHour: 6500,
+      stationIds: [], headway: 6, fare: 1800,
+      segTravelMin: {}, segLoad: {}, stopDwellSec: {}, vehicles: []
+    }
+  ];
+
+  const MODE_PHYSICS = {
+    BUS_LOCAL: { vMax: 0.088, dOpt: 0.14, tBase: 1.1, gamma: 0.55, t0: 0.45, alpha: 0.0014, beta: 1.8 },
+    BUS_TRUNK: { vMax: 0.115, dOpt: 0.22, tBase: 1.5, gamma: 0.85, t0: 0.50, alpha: 0.0012, beta: 2.0 },
+    SUBWAY:    { vMax: 0.210, dOpt: 0.30, tBase: 2.3, gamma: 1.65, t0: 0.60, alpha: 0.0008, beta: 2.4 }
+  };
+
+  const CATEGORY_WEIGHT = {
+    RESIDENTIAL: 0.55,
+    COMMERCIAL: 1.35,
+    BUSINESS: 1.65,
+    MIXED: 2.05
+  };
+
+  let globalBusSpeedRatio = 0.55;
+  let pendingTransfer = null;
+
+  // =========================================================================
+  // 4. 소권역 커버리지 수요 코호트 & 샘플 NPC
+  // =========================================================================
+  let cohorts = [];
+  let sampleNPCs = [];
+
+  function rebuildCohorts() {
+    const nextCohorts = [];
+    zones.filter(z => z.unlocked).forEach(z => {
+      if (z.category !== 'RESIDENTIAL' && z.category !== 'MIXED') return;
+      const subCells = computeZoneSubCatchments(z);
+      const popMult = 1 + (z.level - 1) * 0.30;
+
+      subCells.forEach((cell, idx) => {
+        const subPop = Math.round(z.basePop * popMult * cell.ratio);
+        const subName = subCells.length > 1 ? `${z.name} [${idx + 1}소권역]` : z.name;
+        nextCohorts.push({
+          id: `${z.id}_SUB${idx}`,
+          homeZoneId: z.id,
+          homeStationId: cell.station ? cell.station.id : null,
+          homeLabel: subName,
+          centroid: cell.centroid,
+          primaryDestId: 'COM1',
+          citizens: subPop,
+          sharePct: Math.round(cell.ratio * 100),
+          transitShare: 0.5,
+          avgCommuteMin: 35,
+          transitSat: 0.55,
+          lifeSat: 0.52,
+          hasLeisure: false,
+          msg: ''
+        });
+      });
+    });
+
+    cohorts = nextCohorts;
+
+    const nextNPCs = [];
+    cohorts.forEach((c, idx) => {
+      for (let i = 0; i < 2; i++) {
+        const nid = `${c.id}_N${i}`;
+        const prev = sampleNPCs.find(n => n.id === nid);
+        nextNPCs.push({
+          id: nid,
+          cohortId: c.id,
+          phase: prev ? prev.phase : ((idx * 0.23 + i * 0.45) % 1),
+          speed: 0.038 + i * 0.008,
+          x: 0,
+          y: 0
+        });
+      }
+    });
+    sampleNPCs = nextNPCs;
+  }
+
+  // =========================================================================
+  // 5. 시차 기반 점진 스코어 시스템 + 정교한 내부 네트워크 연산 코어
+  // =========================================================================
+  let targetScore = { grandTotal: 2450, totalPop: 2400, transitScore: 1250, transitPct: 52, lifeScore: 1200, lifePct: 50 };
+  let displayScore = { ...targetScore };
+  let scoreDelayTimer = 0;
+  let scoreInitialized = false;
+
+  const domScoreCache = { grand: -1, pop: -1, transit: -1, transitPct: -1, life: -1, lifePct: -1 };
+
+  function updateScoreDisplay(dt) {
+    if (scoreDelayTimer > 0) {
+      scoreDelayTimer = Math.max(0, scoreDelayTimer - dt);
+    } else {
+      // 천천히 반응하며 긴장감을 주는 점진 보간
+      const lerpFactor = Math.min(1, dt * 1.35);
+      ['grandTotal', 'totalPop', 'transitScore', 'transitPct', 'lifeScore', 'lifePct'].forEach(k => {
+        const diff = targetScore[k] - displayScore[k];
+        if (Math.abs(diff) < 0.4) {
+          displayScore[k] = targetScore[k];
+        } else {
+          displayScore[k] += diff * lerpFactor;
+        }
+      });
+    }
+
+    const rGrand = Math.round(displayScore.grandTotal);
+    const rPop = Math.round(displayScore.totalPop);
+    const rTransit = Math.round(displayScore.transitScore);
+    const rTransitPct = Math.round(displayScore.transitPct);
+    const rLife = Math.round(displayScore.lifeScore);
+    const rLifePct = Math.round(displayScore.lifePct);
+
+    if (rGrand !== domScoreCache.grand) {
+      domScoreCache.grand = rGrand;
+      document.getElementById('grandScoreVal').textContent = rGrand.toLocaleString();
+    }
+    if (rPop !== domScoreCache.pop) {
+      domScoreCache.pop = rPop;
+      document.getElementById('popMetricVal').textContent = rPop.toLocaleString();
+    }
+    if (rTransit !== domScoreCache.transit) {
+      domScoreCache.transit = rTransit;
+      document.getElementById('transitScoreVal').textContent = rTransit.toLocaleString();
+    }
+    if (rTransitPct !== domScoreCache.transitPct) {
+      domScoreCache.transitPct = rTransitPct;
+      document.getElementById('transitPctVal').textContent = `(${rTransitPct}%)`;
+    }
+    if (rLife !== domScoreCache.life) {
+      domScoreCache.life = rLife;
+      document.getElementById('lifeScoreVal').textContent = rLife.toLocaleString();
+    }
+    if (rLifePct !== domScoreCache.lifePct) {
+      domScoreCache.lifePct = rLifePct;
+      document.getElementById('lifePctVal').textContent = `(${rLifePct}%)`;
+    }
+
+    // 점수가 움직이는 동안만 미묘한 상승/하락 추세 피드백
+    const grandEl = document.getElementById('grandScoreVal');
+    const arrowEl = document.getElementById('trendArrow');
+    const gap = targetScore.grandTotal - displayScore.grandTotal;
+    if (scoreDelayTimer <= 0 && gap > 6) {
+      grandEl.classList.add('rising');
+      grandEl.classList.remove('falling');
+      arrowEl.textContent = '▲';
+      arrowEl.className = 'trend-arrow show-up';
+    } else if (scoreDelayTimer <= 0 && gap < -6) {
+      grandEl.classList.add('falling');
+      grandEl.classList.remove('rising');
+      arrowEl.textContent = '▼';
+      arrowEl.className = 'trend-arrow show-down';
+    } else {
+      grandEl.classList.remove('rising', 'falling');
+      arrowEl.textContent = '';
+      arrowEl.className = 'trend-arrow';
+    }
+  }
+
+  function calcSegmentMinutes(line, stA, stB, boardingCount, loadFactor, busRoadFactor) {
+    const p = MODE_PHYSICS[line.modeKey] || MODE_PHYSICS.BUS_LOCAL;
+    const dist = Math.hypot(stA.nx - stB.nx, stA.ny - stB.ny);
+
+    const effectiveVMax = line.superMode === 'BUS' ? p.vMax * busRoadFactor : p.vMax;
+    const cruiseMin = dist / Math.max(0.015, effectiveVMax);
+
+    // 역간 거리 부족(동일 권역 다중 정차) 시 가감속 손실 누적
+    const shortRatio = Math.max(0, 1 - dist / p.dOpt);
+    const accelLoss = p.tBase * (1 + p.gamma * shortRatio);
+
+    // 차내 혼잡도 80% 초과 시 승하차 지연 비선형 폭증
+    const crowdMult = 1 + p.beta * Math.pow(Math.max(0, loadFactor - 0.8), 2);
+    const dwellMin = p.t0 + p.alpha * boardingCount * crowdMult;
+
+    return { totalMin: cruiseMin + accelLoss + dwellMin, dwellMin, shortRatio };
+  }
+
+  function findShortestTransitPath(startStationId, destZoneId, segTimesMap) {
+    const startSt = stations.find(s => s.id === startStationId);
+    if (!startSt || startSt.lines.length === 0) return null;
+
+    const dist = {};
+    const prev = {};
+    const visited = new Set();
+    const queue = [];
+
+    startSt.lines.forEach(lid => {
+      const l = transitLines.find(x => x.id === lid);
+      if (!l || !l.unlocked) return;
+      const key = `${startStationId}|${lid}`;
+      const initTime = l.headway * 0.5 + 4;
+      const initCost = initTime + l.fare / 250;
+      dist[key] = { cost: initCost, minutes: initTime, fare: l.fare, transfers: 0, stopsTraversed: 0 };
+      queue.push(key);
+    });
+
+    let bestGoalKey = null;
+    let bestGoalCost = Infinity;
+
+    while (queue.length > 0) {
+      queue.sort((a, b) => dist[a].cost - dist[b].cost);
+      const uKey = queue.shift();
+      if (visited.has(uKey)) continue;
+      visited.add(uKey);
+
+      const [uStId, uLineId] = uKey.split('|');
+      const uSt = stations.find(s => s.id === uStId);
+      const uLine = transitLines.find(l => l.id === uLineId);
+      const uState = dist[uKey];
+      if (!uSt || !uLine) continue;
+
+      if (uSt.zoneId === destZoneId) {
+        if (uState.cost < bestGoalCost) {
+          bestGoalCost = uState.cost;
+          bestGoalKey = uKey;
+        }
+        continue;
+      }
+
+      const idx = uLine.stationIds.indexOf(uStId);
+      const neighbors = [];
+      if (idx > 0) neighbors.push(uLine.stationIds[idx - 1]);
+      if (idx >= 0 && idx < uLine.stationIds.length - 1) neighbors.push(uLine.stationIds[idx + 1]);
+
+      neighbors.forEach(vStId => {
+        const segMin = segTimesMap[`${uLineId}_${uStId}_${vStId}`] || 5;
+        const vKey = `${vStId}|${uLineId}`;
+        const nextCost = uState.cost + segMin;
+        if (!dist[vKey] || nextCost < dist[vKey].cost) {
+          dist[vKey] = {
+            cost: nextCost,
+            minutes: uState.minutes + segMin,
+            fare: uState.fare,
+            transfers: uState.transfers,
+            stopsTraversed: uState.stopsTraversed + 1
+          };
+          prev[vKey] = { fromKey: uKey, type: 'RIDE', lineId: uLineId, fromSt: uStId, toSt: vStId };
+          queue.push(vKey);
+        }
+      });
+
+      if (uState.transfers < 2) {
+        // 동일 정류장 자동 환승
+        uSt.lines.forEach(nextLid => {
+          if (nextLid === uLineId) return;
+          const nextLine = transitLines.find(l => l.id === nextLid);
+          if (!nextLine || !nextLine.unlocked) return;
+          const waitMin = nextLine.headway * 0.5 + 2.2;
+          const nextFare = Math.max(uState.fare, nextLine.fare) + 100;
+          const nextCost = uState.cost + waitMin + (nextFare - uState.fare) / 250;
+          const vKey = `${uStId}|${nextLid}`;
+          if (!dist[vKey] || nextCost < dist[vKey].cost) {
+            dist[vKey] = {
+              cost: nextCost,
+              minutes: uState.minutes + waitMin,
+              fare: nextFare,
+              transfers: uState.transfers + 1,
+              stopsTraversed: uState.stopsTraversed
+            };
+            prev[vKey] = { fromKey: uKey, type: 'TRANSFER' };
+            queue.push(vKey);
+          }
+        });
+
+        // 이종 수단 환승 허브 연결
+        uSt.linkedTransferIds.forEach(linkedStId => {
+          const lSt = stations.find(s => s.id === linkedStId);
+          if (!lSt) return;
+          lSt.lines.forEach(nextLid => {
+            const nextLine = transitLines.find(l => l.id === nextLid);
+            if (!nextLine || !nextLine.unlocked) return;
+            const waitMin = nextLine.headway * 0.5 + 3.5;
+            const nextFare = Math.max(uState.fare, nextLine.fare) + 100;
+            const nextCost = uState.cost + waitMin + (nextFare - uState.fare) / 250;
+            const vKey = `${linkedStId}|${nextLid}`;
+            if (!dist[vKey] || nextCost < dist[vKey].cost) {
+              dist[vKey] = {
+                cost: nextCost,
+                minutes: uState.minutes + waitMin,
+                fare: nextFare,
+                transfers: uState.transfers + 1,
+                stopsTraversed: uState.stopsTraversed
+              };
+              prev[vKey] = { fromKey: uKey, type: 'TRANSFER' };
+              queue.push(vKey);
+            }
+          });
+        });
+      }
+    }
+
+    if (!bestGoalKey) return null;
+
+    const segments = [];
+    let cur = bestGoalKey;
+    while (prev[cur]) {
+      const p = prev[cur];
+      if (p.type === 'RIDE') {
+        segments.unshift({ lineId: p.lineId, fromSt: p.fromSt, toSt: p.toSt });
+      }
+      cur = p.fromKey;
+    }
+    return { ...dist[bestGoalKey], segments };
+  }
+
+  function syncVehiclesForLines() {
+    transitLines.forEach(l => {
+      if (!l.unlocked || l.stationIds.length < 2) {
+        l.vehicles = [];
+        return;
+      }
+      const desiredCount = Math.max(1, Math.min(4, Math.round(22 / l.headway)));
+      while (l.vehicles.length < desiredCount) {
+        const idx = l.vehicles.length;
+        l.vehicles.push({
+          segIdx: Math.min(l.stationIds.length - 2, idx % Math.max(1, l.stationIds.length - 1)),
+          dir: idx % 2 === 0 ? 1 : -1,
+          t: (idx * 0.31) % 1,
+          dwellTimer: 0
+        });
+      }
+      if (l.vehicles.length > desiredCount) l.vehicles.length = desiredCount;
+    });
+  }
+
+  function recalculateAll() {
+    const unlockedZones = zones.filter(z => z.unlocked);
+
+    // 권역 유인도 (고레벨·복합 권역으로 비선형 수요 집중)
+    const zoneAttr = {};
+    unlockedZones.forEach(z => {
+      const linesHere = new Set();
+      stations.filter(s => s.zoneId === z.id).forEach(s => s.lines.forEach(lid => linesHere.add(lid)));
+      const mu = CATEGORY_WEIGHT[z.category] || 1.0;
+      zoneAttr[z.id] = mu * Math.pow(z.level, 1.55) * (1 + 0.16 * Math.max(0, linesHere.size - 1));
+    });
+
+    let linkFlows = {};
+    let stopBoardings = {};
+    let segTimesMap = {};
+
+    for (let pass = 0; pass < 2; pass++) {
+      segTimesMap = {};
+      transitLines.filter(l => l.unlocked && l.stationIds.length >= 2).forEach(l => {
+        const hourlyCap = l.capPerHour * (10 / l.headway);
+        for (let i = 0; i < l.stationIds.length - 1; i++) {
+          const sA = stations.find(s => s.id === l.stationIds[i]);
+          const sB = stations.find(s => s.id === l.stationIds[i + 1]);
+          if (!sA || !sB) continue;
+
+          const qF = linkFlows[`${l.id}_${sA.id}_${sB.id}`] || 0;
+          const lfF = pass === 0 ? 0.65 : qF / Math.max(300, hourlyCap);
+          const bA = stopBoardings[`${l.id}_${sA.id}`] || 0;
+          const resF = calcSegmentMinutes(l, sA, sB, bA, lfF, globalBusSpeedRatio);
+          segTimesMap[`${l.id}_${sA.id}_${sB.id}`] = resF.totalMin;
+          l.segTravelMin[`${sA.id}_${sB.id}`] = resF.totalMin;
+          l.segLoad[`${sA.id}_${sB.id}`] = lfF;
+
+          const qB = linkFlows[`${l.id}_${sB.id}_${sA.id}`] || 0;
+          const lfB = pass === 0 ? 0.65 : qB / Math.max(300, hourlyCap);
+          const bB = stopBoardings[`${l.id}_${sB.id}`] || 0;
+          const resB = calcSegmentMinutes(l, sB, sA, bB, lfB, globalBusSpeedRatio);
+          segTimesMap[`${l.id}_${sB.id}_${sA.id}`] = resB.totalMin;
+          l.segTravelMin[`${sB.id}_${sA.id}`] = resB.totalMin;
+          l.segLoad[`${sB.id}_${sA.id}`] = lfB;
+
+          l.stopDwellSec[sA.id] = Math.min(2.6, 0.25 + resF.dwellMin * 0.32);
+          l.stopDwellSec[sB.id] = Math.min(2.6, 0.25 + resB.dwellMin * 0.32);
+        }
+      });
+
+      const nextLinkFlows = {};
+      const nextStopBoardings = {};
+      arterialRoads.forEach(r => r.carVol = 0);
+      stations.forEach(s => s.queueLoad = 0);
+
+      cohorts.forEach(c => {
+        const candidates = unlockedZones
+          .filter(z => z.id !== c.homeZoneId)
+          .map(destZ => {
+            const path = c.homeStationId ? findShortestTransitPath(c.homeStationId, destZ.id, segTimesMap) : null;
+            const W = zoneAttr[destZ.id] || 1;
+            const effCost = path ? path.cost : 95;
+            const utility = W * Math.exp(-0.042 * effCost);
+            return { destZ, path, utility };
+          });
+
+        const totalUtil = candidates.reduce((s, x) => s + x.utility, 0) || 1;
+        let weightedMin = 0, weightedShare = 0, weightedTransitSat = 0, weightedLifeSat = 0;
+        let topDest = candidates[0];
+        let maxSegLoadEncountered = 0;
+        let multiStopSlowEncountered = false;
+
+        candidates.forEach(item => {
+          const prob = item.utility / totalUtil;
+          if (!topDest || item.utility > topDest.utility) topDest = item;
+          const subFlow = c.citizens * prob;
+
+          let min = 75, fare = 3000, share = 0.08, tSat = 0.18, lSat = 0.25;
+
+          if (item.path) {
+            min = item.path.minutes;
+            fare = item.path.fare;
+
+            const farePen = Math.max(0, (fare - 1350) / 1000) * 0.28;
+            const fareBon = Math.max(0, (1350 - fare) / 1000) * 0.18;
+            const timePen = Math.max(0, (min - 24) / 52) * 0.32;
+            share = Math.max(0.12, Math.min(0.96, 0.84 - farePen + fareBon - timePen));
+
+            if (item.path.stopsTraversed >= 3) multiStopSlowEncountered = true;
+
+            const transitUsers = subFlow * share * (min <= 32 ? 1.22 : 1.0);
+            item.path.segments.forEach((seg, sIdx) => {
+              const sk = `${seg.lineId}_${seg.fromSt}_${seg.toSt}`;
+              nextLinkFlows[sk] = (nextLinkFlows[sk] || 0) + transitUsers;
+              if (sIdx === 0 || (sIdx > 0 && item.path.segments[sIdx - 1].lineId !== seg.lineId)) {
+                const bk = `${seg.lineId}_${seg.fromSt}`;
+                nextStopBoardings[bk] = (nextStopBoardings[bk] || 0) + transitUsers;
+                const stObj = stations.find(s => s.id === seg.fromSt);
+                if (stObj) stObj.queueLoad += transitUsers;
+              }
+              const lineObj = transitLines.find(l => l.id === seg.lineId);
+              const lf = (lineObj && lineObj.segLoad[`${seg.fromSt}_${seg.toSt}`]) || 0.6;
+              if (lf > maxSegLoadEncountered) maxSegLoadEncountered = lf;
+            });
+
+            const crowdPen = Math.max(0, maxSegLoadEncountered - 1.1) * 0.28;
+            tSat = Math.max(0.12, Math.min(1.0, 0.98 - (min / 105) - farePen * 0.72 - crowdPen));
+            const leisureBonus = (min <= 30 && share >= 0.58) ? 0.24 : (min <= 40 ? 0.08 : -0.10);
+            const destLevelBonus = (item.destZ.level - 1) * 0.04;
+            lSat = Math.max(0.15, Math.min(1.0, 0.62 + leisureBonus + destLevelBonus));
+          }
+
+          const carUsers = subFlow * (1 - share);
+          const matchedRoad = arterialRoads.find(
+            r => (r.zA === c.homeZoneId && r.zB === item.destZ.id) || (r.zB === c.homeZoneId && r.zA === item.destZ.id)
+          ) || arterialRoads[0];
+          matchedRoad.carVol += carUsers;
+
+          weightedMin += min * prob;
+          weightedShare += share * prob;
+          weightedTransitSat += tSat * prob;
+          weightedLifeSat += lSat * prob;
+        });
+
+        c.primaryDestId = topDest ? topDest.destZ.id : 'COM1';
+        c.avgCommuteMin = Math.round(weightedMin);
+        c.transitShare = weightedShare;
+        c.transitSat = weightedTransitSat;
+        c.lifeSat = weightedLifeSat;
+        c.hasLeisure = c.avgCommuteMin <= 31 && c.transitShare >= 0.58;
+
+        if (globalBusSpeedRatio < 0.58 && c.transitShare < 0.62) {
+          c.msg = '요금 부담이나 긴 배차로 승용차가 도로를 꽉 막아 버스까지 같이 거북이 걸음입니다.';
+        } else if (maxSegLoadEncountered > 1.25) {
+          c.msg = '앞 정거장에서 이미 승객이 꽉 차서 정차가 길어지고 다음 차를 기다리는 일이 잦아요.';
+        } else if (multiStopSlowEncountered && c.avgCommuteMin > 34) {
+          c.msg = '동네 정거장을 여러 번 돌다 보니 출근 시간이 길어져요. 바로 쏘는 급행 노선이 있으면 좋겠어요.';
+        } else if (globalBusSpeedRatio >= 0.92 && c.hasLeisure) {
+          c.msg = `도로에 차가 줄어 버스가 쌩쌩 달립니다! 편도 ${c.avgCommuteMin}분 덕분에 퇴근길 여가도 즐겨요.`;
+        } else {
+          c.msg = `커버리지 ${c.sharePct}% 권역에서 편도 약 ${c.avgCommuteMin}분 이동 중입니다.`;
+        }
+      });
+
+      let avgRoadSpeed = 0;
+      let activeRoadCount = 0;
+      arterialRoads.forEach(r => {
+        if (getZone(r.zA).unlocked && getZone(r.zB).unlocked) {
+          const rho = r.carVol / r.cap;
+          r.speedRatio = Math.max(0.28, Math.min(1.22, 1.22 / (1 + 1.55 * Math.pow(rho, 2.0))));
+          avgRoadSpeed += r.speedRatio;
+          activeRoadCount++;
+        } else {
+          r.speedRatio = 1.0;
+        }
+      });
+
+      const targetBusSpeed = activeRoadCount > 0 ? avgRoadSpeed / activeRoadCount : 1.0;
+      globalBusSpeedRatio = pass === 0 ? (globalBusSpeedRatio * 0.35 + targetBusSpeed * 0.65) : targetBusSpeed;
+
+      linkFlows = nextLinkFlows;
+      stopBoardings = nextStopBoardings;
+    }
+
+    const totalPop = cohorts.reduce((s, c) => s + c.citizens, 0);
+    const transitScore = Math.round(cohorts.reduce((s, c) => s + c.citizens * c.transitSat, 0));
+    const lifeScore = Math.round(cohorts.reduce((s, c) => s + c.citizens * c.lifeSat, 0));
+
+    const nextTarget = {
+      grandTotal: transitScore + lifeScore,
+      totalPop,
+      transitScore,
+      transitPct: Math.round((transitScore / Math.max(1, totalPop)) * 100),
+      lifeScore,
+      lifePct: Math.round((lifeScore / Math.max(1, totalPop)) * 100)
+    };
+
+    if (!scoreInitialized) {
+      targetScore = { ...nextTarget };
+      displayScore = { ...nextTarget };
+      scoreInitialized = true;
+    } else {
+      if (Math.abs(nextTarget.grandTotal - targetScore.grandTotal) >= 3 || nextTarget.totalPop !== targetScore.totalPop) {
+        // 정책 변경 직후 0.6초 지연 후 서서히 반영되도록 시차 부여
+        scoreDelayTimer = 0.6;
+      }
+      targetScore = nextTarget;
+    }
+
+    syncVehiclesForLines();
+    syncUI();
+  }
+
+  // =========================================================================
+  // 6. 주간 도시 발전 3갈래 분기 선택 (쇠퇴 판정 포함)
+  // =========================================================================
+  let weekNum = 1, dayIdx = 0, dayProgress = 0, isPausedForBranch = false;
+
+  function openWeeklyBranchModal() {
+    isPausedForBranch = true;
+    audio.playBranchChoose();
+
+    // 만족도가 매우 낮으면 기존 권역 자연 쇠퇴 체크
+    const avgSat = (targetScore.transitPct + targetScore.lifePct) / 2;
+    if (avgSat < 44) {
+      zones.filter(z => z.unlocked && z.level > 1).forEach(z => {
+        z.level--;
+        z.basePop = Math.max(1000, Math.round(z.basePop * 0.88));
+      });
+      showToast('교통·생활 만족도 저하로 일부 권역이 쇠퇴했습니다.');
+    }
+
+    document.getElementById('branchWeekTitle').textContent = `${weekNum}주차 도시계획위원회 정기 분기`;
+
+    const nextZone = zones.find(z => !z.unlocked);
+    const nextLine = transitLines.find(l => !l.unlocked);
+    const cardsEl = document.getElementById('branchCards');
+    cardsEl.innerHTML = '';
+
+    const options = [
+      {
+        badge: '수평 확장 · 신규 노선',
+        badgeBg: 'rgba(37, 99, 235, 0.12)',
+        badgeColor: '#2563eb',
+        title: nextZone ? `[${nextZone.name}] 개척 (Lv.1)` : '외곽 광역 인구 유입',
+        desc: nextZone
+          ? `도시 외곽에 새로운 권역(${nextZone.name})을 열고 기존 권역 레벨은 유지합니다. 광역 간선이나 급행 직결 노선 설계가 중요해집니다.`
+          : '모든 권역이 열렸습니다. 도시 전체로 신규 이주민이 유입됩니다.',
+        bonus: nextLine ? `✨ 신규 노선 [${nextLine.short}] 해금` : '✨ 도시 전체 인구 +15% 성장',
+        apply: () => {
+          if (nextZone) nextZone.unlocked = true;
+          else zones.forEach(z => z.basePop = Math.round(z.basePop * 1.15));
+          if (nextLine) {
+            nextLine.unlocked = true;
+            selectedLineId = nextLine.id;
+            openLinePanel();
+          }
+          showToast(nextZone ? `${nextZone.name} 개척 및 ${nextLine ? nextLine.short + ' 해금!' : '확장 완료!'}` : '신규 인구 유입 완료!');
+        }
+      },
+      {
+        badge: '고밀도 재개발 · 레벨 업',
+        badgeBg: 'rgba(22, 163, 74, 0.12)',
+        badgeColor: '#16a34a',
+        title: '핵심 권역 고밀화 (Lv.+1)',
+        desc: '기존 권역의 건물 밀도와 인구를 끌어올립니다. 고레벨 권역으로 승객이 강하게 쏠리므로 커버리지 분할이나 급행 노선이 유리해집니다.',
+        bonus: nextLine ? `✨ 활성 권역 Lv.+1 & [${nextLine.short}] 해금` : '✨ 활성 권역 Lv.+1 & 인구 +25%',
+        apply: () => {
+          zones.filter(z => z.unlocked).forEach(z => {
+            if (z.level < z.maxLevel) z.level++;
+          });
+          if (nextLine) nextLine.unlocked = true;
+          showToast('고밀도 재개발 완료! 승객 쏠림에 맞춰 노선을 분산해 보세요.');
+        }
+      },
+      {
+        badge: '용도 복합화 · 활동 다변화',
+        badgeBg: 'rgba(249, 115, 22, 0.12)',
+        badgeColor: '#f97316',
+        title: '중앙 복합 권역(Mixed-Use) 전환',
+        desc: '상업지구에 업무·문화 기능을 결합해 거점 매력을 높입니다. 환승 수요가 커지지만 여가 활동이 활발해져 일상 만족도가 크게 오릅니다.',
+        bonus: '✨ 중앙 복합 권역 Lv.+1 & 일상 만족도 상승',
+        apply: () => {
+          const com = getZone('COM1');
+          com.category = 'MIXED';
+          com.name = '중앙 복합 권역';
+          if (com.level < com.maxLevel) com.level++;
+          zones.filter(z => z.unlocked && z.category === 'RESIDENTIAL').forEach(z => {
+            z.basePop = Math.round(z.basePop * 1.12);
+          });
+          if (nextLine) nextLine.unlocked = true;
+          showToast('중앙 복합 권역 전환 완료!');
+        }
+      }
+    ];
+
+    options.forEach(opt => {
+      const card = document.createElement('button');
+      card.className = 'branch-card';
+      card.innerHTML = `
+        <div>
+          <span class="branch-badge" style="background:${opt.badgeBg};color:${opt.badgeColor};">${opt.badge}</span>
+          <div class="branch-title">${opt.title}</div>
+          <div class="branch-desc">${opt.desc}</div>
+        </div>
+        <div class="branch-bonus">${opt.bonus}</div>
+      `;
+      card.onclick = () => {
+        audio.playBranchChoose();
+        opt.apply();
+        weekNum++;
+        isPausedForBranch = false;
+        document.getElementById('branchOverlay').classList.remove('open');
+        rebuildCohorts();
+        recalculateAll();
+      };
+      cardsEl.appendChild(card);
+    });
+
+    document.getElementById('branchOverlay').classList.add('open');
+  }
+
+  // =========================================================================
+  // 7. 마우스/터치/ESC 인터랙션 (노선 직접 클릭, 구간 드래그·더블클릭 신설)
+  // =========================================================================
+  let selectedLineId = null;
+  let selectedNpcId = null;
+  let simSpeed = 1;
+
+  const hoverPreview = {
+    active: false,
+    zoneId: null,
+    nx: 0,
+    ny: 0,
+    snapStation: null,
+    hoverLineId: null,
+    hoverSegIdx: -1
+  };
+
+  const pointerState = {
+    down: false,
+    startX: 0,
+    startY: 0,
+    currX: 0,
+    currY: 0,
+    moved: false,
+    mode: null, // 'STATION_PENDING' | 'END_DRAG' | 'SEGMENT_PENDING' | 'SEGMENT_DRAG' | 'PLACE_NEW'
+    lineId: null,
+    segIdx: -1,
+    stationId: null,
+    endType: null // 'START' | 'END'
+  };
+
+  let lastSegClick = { lineId: null, segIdx: -1, time: 0, x: 0, y: 0 };
+
+  function getZoneAt(px, py) {
+    const norm = toNorm(px, py);
+    for (const z of zones.filter(z => z.unlocked)) {
+      if (pointInPolygon(norm.nx, norm.ny, z.polygon)) return z;
+    }
+    return null;
+  }
+
+  function findStationAt(px, py, radius = 19) {
+    let best = null, minD = radius;
+    stations.forEach(st => {
+      const sp = toPx(st.nx, st.ny);
+      const d = Math.hypot(px - sp.x, py - sp.y);
+      if (d < minD) { minD = d; best = st; }
+    });
+    return best;
+  }
+
+  function findSegmentAt(px, py, threshold = 11) {
+    const unlocked = transitLines.filter(l => l.unlocked && l.stationIds.length >= 2);
+    // 현재 선택된 노선을 최우선으로 판정
+    const ordered = selectedLineId
+      ? [unlocked.find(l => l.id === selectedLineId), ...unlocked.filter(l => l.id !== selectedLineId)].filter(Boolean)
+      : unlocked;
+
+    let bestHit = null;
+    for (const line of ordered) {
+      for (let i = 0; i < line.stationIds.length - 1; i++) {
+        const stA = stations.find(s => s.id === line.stationIds[i]);
+        const stB = stations.find(s => s.id === line.stationIds[i + 1]);
+        if (!stA || !stB) continue;
+        const pA = toPx(stA.nx, stA.ny);
+        const pB = toPx(stB.nx, stB.ny);
+
+        if (Math.hypot(px - pA.x, py - pA.y) <= 17 || Math.hypot(px - pB.x, py - pB.y) <= 17) continue;
+
+        const res = distToSegment(px, py, pA.x, pA.y, pB.x, pB.y);
+        if (res.dist <= threshold && res.t > 0.05 && res.t < 0.95) {
+          if (!bestHit || (line.id === selectedLineId && bestHit.lineId !== selectedLineId) || res.dist < bestHit.dist) {
+            bestHit = { lineId: line.id, segIdx: i, dist: res.dist, projX: res.projX, projY: res.projY };
+          }
+        }
+      }
+      if (bestHit && bestHit.lineId === selectedLineId) break;
+    }
+    return bestHit;
+  }
+
+  function findSafeAdjacentPos(zone, baseSt) {
+    const offsets = [
+      { dx: 0.025, dy: 0.016 },
+      { dx: -0.025, dy: 0.016 },
+      { dx: 0.025, dy: -0.016 },
+      { dx: -0.025, dy: -0.016 }
+    ];
+    for (const off of offsets) {
+      const nx = baseSt.nx + off.dx;
+      const ny = baseSt.ny + off.dy;
+      if (pointInPolygon(nx, ny, zone.polygon)) return { nx, ny };
+    }
+    // 경계 근처라면 권역 중심 쪽으로 살짝 이동
+    return {
+      nx: baseSt.nx + (zone.nx - baseSt.nx) * 0.22,
+      ny: baseSt.ny + (zone.ny - baseSt.ny) * 0.22
+    };
+  }
+
+  function cleanupOrphanStation(stId) {
+    const st = stations.find(s => s.id === stId);
+    if (st && st.lines.length === 0) {
+      stations = stations.filter(s => s.id !== stId);
+      stations.forEach(other => {
+        other.linkedTransferIds = other.linkedTransferIds.filter(id => id !== stId);
+      });
+    }
+  }
+
+  function placeStationOnLine(line, px, py, insertIndex = null) {
+    const z = getZoneAt(px, py);
+    if (!z) {
+      audio.playCancel();
+      showToast('정류장은 권역 내부에만 신설할 수 있습니다.');
+      return false;
+    }
+
+    const snapSt = findStationAt(px, py, 21);
+
+    const insertIntoLine = (stId) => {
+      if (insertIndex !== null) {
+        line.stationIds.splice(insertIndex, 0, stId);
+      } else if (line.stationIds.length < 2) {
+        line.stationIds.push(stId);
+      } else {
+        // 더 가까운 종점 쪽으로 자연스럽게 연장
+        const stObj = stations.find(s => s.id === stId);
+        const firstSt = stations.find(s => s.id === line.stationIds[0]);
+        const lastSt = stations.find(s => s.id === line.stationIds[line.stationIds.length - 1]);
+        const dFirst = firstSt ? Math.hypot(stObj.nx - firstSt.nx, stObj.ny - firstSt.ny) : Infinity;
+        const dLast = lastSt ? Math.hypot(stObj.nx - lastSt.nx, stObj.ny - lastSt.ny) : Infinity;
+        if (dFirst < dLast) line.stationIds.unshift(stId);
+        else line.stationIds.push(stId);
+      }
+    };
+
+    // Case A: 기존 정류장 위에 놓는 경우
+    if (snapSt && snapSt.zoneId === z.id) {
+      if (snapSt.lines.includes(line.id)) {
+        if (insertIndex !== null) {
+          showToast('이미 이 노선이 경유하는 정류장입니다.');
+          return false;
+        }
+        // 일반 클릭으로 이미 정차 중인 역을 다시 눌렀을 때 -> 정차 해제
+        if (line.stationIds.length <= 2) {
+          showToast('노선 유지를 위해 최소 2개 정류장이 필요합니다.');
+          return false;
+        }
+        line.stationIds = line.stationIds.filter(id => id !== snapSt.id);
+        snapSt.lines = snapSt.lines.filter(id => id !== line.id);
+        cleanupOrphanStation(snapSt.id);
+        audio.playCancel();
+        showToast(`${line.short}: 정차 해제`);
+        rebuildCohorts();
+        recalculateAll();
+        return true;
+      }
+
+      if (snapSt.superMode === line.superMode) {
+        // 같은 교통수단 -> 즉시 동일 정류장 통합 자동 환승
+        snapSt.lines.push(line.id);
+        insertIntoLine(snapSt.id);
+        audio.playAutoMerge();
+        showToast(`동일 수단(${line.superMode === 'BUS' ? '버스' : '지하철'}) 정류장으로 자동 환승 연결!`);
+        rebuildCohorts();
+        recalculateAll();
+        return true;
+      } else {
+        // 다른 교통수단(버스↔지하철) -> 인접 역 생성 후 환승 설계 확인 팝업
+        const pos = findSafeAdjacentPos(z, snapSt);
+        const newSt = {
+          id: `ST_${stationSeq++}`,
+          zoneId: z.id,
+          nx: pos.nx,
+          ny: pos.ny,
+          superMode: line.superMode,
+          lines: [line.id],
+          linkedTransferIds: [],
+          queueLoad: 0
+        };
+        stations.push(newSt);
+        insertIntoLine(newSt.id);
+
+        const existingLine = transitLines.find(l => l.id === snapSt.lines[0]);
+        pendingTransfer = { stationA: newSt, stationB: snapSt };
+        document.getElementById('transferQuestion').textContent =
+          `기존 [${existingLine.short}] 정류장과 환승이 되도록 설계하시겠습니까?`;
+        document.getElementById('transferModal').classList.add('open');
+        audio.playTransferPrompt();
+        rebuildCohorts();
+        recalculateAll();
+        return true;
+      }
+    }
+
+    // Case B: 권역 내 빈 공간에 새 정류장 신설 -> 커버리지 소권역 분할
+    const norm = toNorm(px, py);
+    const newSt = {
+      id: `ST_${stationSeq++}`,
+      zoneId: z.id,
+      nx: norm.nx,
+      ny: norm.ny,
+      superMode: line.superMode,
+      lines: [line.id],
+      linkedTransferIds: [],
+      queueLoad: 0
+    };
+    stations.push(newSt);
+    insertIntoLine(newSt.id);
+
+    const nearbyDiffSt = stations.find(
+      s => s.id !== newSt.id && s.zoneId === z.id && s.superMode !== newSt.superMode &&
+           Math.hypot(s.nx - newSt.nx, s.ny - newSt.ny) < 0.09
+    );
+
+    if (nearbyDiffSt) {
+      const otherLine = transitLines.find(l => l.id === nearbyDiffSt.lines[0]);
+      pendingTransfer = { stationA: newSt, stationB: nearbyDiffSt };
+      document.getElementById('transferQuestion').textContent =
+        `인접한 [${otherLine.short}] 정류장과 환승이 되도록 설계하시겠습니까?`;
+      document.getElementById('transferModal').classList.add('open');
+      audio.playTransferPrompt();
+    } else {
+      audio.playPluck(line.stationIds.length + 1, 0.38);
+      const cnt = stations.filter(s => s.zoneId === z.id).length;
+      if (insertIndex !== null) {
+        showToast(`${line.short}: ${z.name} 중간 정류장 신설 (${cnt}개 커버리지)`);
+      } else {
+        showToast(cnt >= 2
+          ? `${z.name} 영역이 ${cnt}개 커버리지로 분할되었습니다.`
+          : `${line.short}: ${z.name} 정류장 연결`);
+      }
+    }
+
+    rebuildCohorts();
+    recalculateAll();
+    return true;
+  }
+
+  function updateHoverPreview(px, py) {
+    if (isPausedForBranch) {
+      hoverPreview.active = false;
+      hoverPreview.hoverLineId = null;
+      canvas.style.cursor = 'default';
+      return;
+    }
+
+    const isDraggingLine = pointerState.down && (pointerState.mode === 'SEGMENT_DRAG' || pointerState.mode === 'END_DRAG');
+    const activeLineId = isDraggingLine ? pointerState.lineId : selectedLineId;
+    const activeLine = transitLines.find(l => l.id === activeLineId && l.unlocked);
+
+    // 드래그 중이 아닐 때 마우스 아래 노선/정류장 감지 (커서 피드백)
+    if (!isDraggingLine) {
+      const segHit = findSegmentAt(px, py, 11);
+      hoverPreview.hoverLineId = segHit ? segHit.lineId : null;
+      hoverPreview.hoverSegIdx = segHit ? segHit.segIdx : -1;
+    }
+
+    const z = getZoneAt(px, py);
+    const snapSt = z ? findStationAt(px, py, 21) : null;
+
+    if (activeLine && z) {
+      const norm = toNorm(px, py);
+      hoverPreview.active = true;
+      hoverPreview.zoneId = z.id;
+      hoverPreview.nx = (snapSt && snapSt.zoneId === z.id) ? snapSt.nx : norm.nx;
+      hoverPreview.ny = (snapSt && snapSt.zoneId === z.id) ? snapSt.ny : norm.ny;
+      hoverPreview.snapStation = (snapSt && snapSt.zoneId === z.id) ? snapSt : null;
+    } else {
+      hoverPreview.active = false;
+      hoverPreview.zoneId = null;
+      hoverPreview.snapStation = null;
+    }
+
+    // 상황별 직관적인 커서 변경
+    if (isDraggingLine) {
+      canvas.style.cursor = 'grabbing';
+    } else if (hoverPreview.hoverLineId) {
+      canvas.style.cursor = hoverPreview.hoverLineId === selectedLineId ? 'grab' : 'pointer';
+    } else if (findStationAt(px, py, 18)) {
+      canvas.style.cursor = 'pointer';
+    } else if (activeLine && z) {
+      canvas.style.cursor = 'crosshair';
+    } else {
+      canvas.style.cursor = 'default';
+    }
+  }
+
+  // 1) ESC 키 전역 취소 핸들러
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+
+    // 1순위: 진행 중인 노선 드래그 취소
+    if (pointerState.down && (pointerState.mode === 'SEGMENT_DRAG' || pointerState.mode === 'END_DRAG')) {
+      pointerState.down = false;
+      pointerState.mode = null;
+      pointerState.moved = false;
+      hoverPreview.active = false;
+      canvas.style.cursor = 'default';
+      audio.playCancel();
+      showToast('노선 편집을 취소했습니다.');
+      return;
+    }
+
+    // 2순위: 환승 확인 팝업 닫기
+    if (pendingTransfer) {
+      pendingTransfer = null;
+      document.getElementById('transferModal').classList.remove('open');
+      audio.playCancel();
+      return;
+    }
+
+    // 3순위: NPC 인스펙터 닫기
+    if (selectedNpcId) {
+      selectedNpcId = null;
+      document.getElementById('npcInspector').classList.remove('open');
+      audio.playCancel();
+      return;
+    }
+
+    // 4순위: 활성화된 노선 선택 해제 및 편성 패널 닫기
+    if (selectedLineId) {
+      selectedLineId = null;
+      hoverPreview.active = false;
+      openLinePanel();
+      syncUI();
+      audio.playCancel();
+    }
+  });
+
+  canvas.addEventListener('pointerdown', e => {
+    audio.init();
+    if (isPausedForBranch) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const now = performance.now();
+
+    pointerState.down = true;
+    pointerState.startX = px;
+    pointerState.startY = py;
+    pointerState.currX = px;
+    pointerState.currY = py;
+    pointerState.moved = false;
+    pointerState.mode = null;
+
+    // 1) 정류장/역 클릭 또는 종점 드래그 판정
+    const hitSt = findStationAt(px, py, 19);
+    if (hitSt) {
+      pointerState.mode = 'STATION_PENDING';
+      pointerState.stationId = hitSt.id;
+      if (selectedLineId) {
+        const activeLine = transitLines.find(l => l.id === selectedLineId);
+        if (activeLine && activeLine.stationIds.length >= 2) {
+          if (activeLine.stationIds[0] === hitSt.id) {
+            pointerState.lineId = activeLine.id;
+            pointerState.endType = 'START';
+          } else if (activeLine.stationIds[activeLine.stationIds.length - 1] === hitSt.id) {
+            pointerState.lineId = activeLine.id;
+            pointerState.endType = 'END';
+          }
+        }
+      }
+      return;
+    }
+
+    // 2) 노선 선분(역과 역 사이) 클릭 -> 노선 활성화 / 드래그 준비 / 더블클릭 신설
+    const segHit = findSegmentAt(px, py, 11);
+    if (segHit) {
+      const wasSelected = selectedLineId === segHit.lineId;
+      selectedLineId = segHit.lineId;
+      openLinePanel();
+      syncUI();
+
+      // 더블클릭 감지 시 그 자리에 즉시 중간역 신설
+      const isDoubleClick =
+        (now - lastSegClick.time) < 380 &&
+        lastSegClick.lineId === segHit.lineId &&
+        lastSegClick.segIdx === segHit.segIdx &&
+        Math.hypot(px - lastSegClick.x, py - lastSegClick.y) < 22;
+
+      if (isDoubleClick) {
+        lastSegClick.time = 0;
+        pointerState.down = false;
+        pointerState.mode = null;
+        const targetLine = transitLines.find(l => l.id === segHit.lineId);
+        placeStationOnLine(targetLine, px, py, segHit.segIdx + 1);
+        return;
+      }
+
+      lastSegClick = { lineId: segHit.lineId, segIdx: segHit.segIdx, time: now, x: px, y: py };
+      pointerState.mode = 'SEGMENT_PENDING';
+      pointerState.lineId = segHit.lineId;
+      pointerState.segIdx = segHit.segIdx;
+
+      if (!wasSelected) {
+        audio.playPluck(3, 0.22);
+      }
+      return;
+    }
+
+    // 3) NPC 클릭 판정
+    for (const npc of sampleNPCs) {
+      if (Math.hypot(px - npc.x, py - npc.y) <= 16) {
+        audio.playPluck(5, 0.25);
+        selectedNpcId = npc.id;
+        pointerState.down = false;
+        syncUI();
+        return;
+      }
+    }
+
+    // 4) 노선이 선택된 상태에서 권역 내 빈 공간 클릭 -> 새 정류장 설치 준비
+    if (selectedLineId && getZoneAt(px, py)) {
+      pointerState.mode = 'PLACE_NEW';
+      pointerState.lineId = selectedLineId;
+      return;
+    }
+
+    pointerState.down = false;
+  });
+
+  canvas.addEventListener('pointermove', e => {
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+
+    if (pointerState.down) {
+      pointerState.currX = px;
+      pointerState.currY = py;
+      const dist = Math.hypot(px - pointerState.startX, py - pointerState.startY);
+
+      if (!pointerState.moved && dist > 7) {
+        pointerState.moved = true;
+        if (pointerState.mode === 'SEGMENT_PENDING') {
+          pointerState.mode = 'SEGMENT_DRAG';
+          lastSegClick.time = 0; // 드래그 시 더블클릭 무효화
+          audio.playTick();
+        } else if (pointerState.mode === 'STATION_PENDING' && pointerState.lineId && pointerState.endType) {
+          pointerState.mode = 'END_DRAG';
+          audio.playTick();
+        }
+      }
+    }
+
+    updateHoverPreview(px, py);
+  });
+
+  canvas.addEventListener('pointerup', e => {
+    if (!pointerState.down) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+
+    const mode = pointerState.mode;
+    const lineId = pointerState.lineId;
+    const segIdx = pointerState.segIdx;
+    const stId = pointerState.stationId;
+    const endType = pointerState.endType;
+
+    pointerState.down = false;
+    pointerState.mode = null;
+    pointerState.moved = false;
+
+    if (mode === 'SEGMENT_DRAG') {
+      // 역과 역 사이를 드래그해 놓은 지점에 중간역 신설
+      const line = transitLines.find(l => l.id === lineId);
+      if (line) placeStationOnLine(line, px, py, segIdx + 1);
+    } else if (mode === 'END_DRAG') {
+      // 종점 정류장에서 드래그해 연장 또는 직전 정류장으로 되돌려 단축
+      const line = transitLines.find(l => l.id === lineId);
+      if (line) {
+        const dropSt = findStationAt(px, py, 22);
+        const adjIdx = endType === 'END' ? line.stationIds.length - 2 : 1;
+        if (dropSt && line.stationIds[adjIdx] === dropSt.id && line.stationIds.length > 2) {
+          const removedId = endType === 'END' ? line.stationIds.pop() : line.stationIds.shift();
+          const remSt = stations.find(s => s.id === removedId);
+          if (remSt) {
+            remSt.lines = remSt.lines.filter(id => id !== line.id);
+            cleanupOrphanStation(removedId);
+          }
+          audio.playCancel();
+          showToast(`${line.short}: 구간 단축`);
+          rebuildCohorts();
+          recalculateAll();
+        } else {
+          const insertIdx = endType === 'START' ? 0 : line.stationIds.length;
+          placeStationOnLine(line, px, py, insertIdx);
+        }
+      }
+    } else if (mode === 'STATION_PENDING') {
+      // 단순 정류장 클릭
+      const clickedSt = stations.find(s => s.id === stId);
+      if (clickedSt) {
+        if (!selectedLineId) {
+          // 선택된 노선이 없다면 이 정류장을 지나는 노선을 활성화
+          const firstLineId = clickedSt.lines.find(lid => transitLines.find(l => l.id === lid && l.unlocked));
+          if (firstLineId) {
+            selectedLineId = firstLineId;
+            openLinePanel();
+            syncUI();
+            audio.playPluck(3, 0.22);
+          }
+        } else {
+          const activeLine = transitLines.find(l => l.id === selectedLineId);
+          if (activeLine) placeStationOnLine(activeLine, px, py, null);
+        }
+      }
+    } else if (mode === 'PLACE_NEW') {
+      const activeLine = transitLines.find(l => l.id === lineId);
+      if (activeLine) placeStationOnLine(activeLine, px, py, null);
+    }
+
+    updateHoverPreview(px, py);
+  });
+
+  document.getElementById('btnLinkTransfer').onclick = () => {
+    if (pendingTransfer) {
+      pendingTransfer.stationA.linkedTransferIds.push(pendingTransfer.stationB.id);
+      pendingTransfer.stationB.linkedTransferIds.push(pendingTransfer.stationA.id);
+      audio.playAutoMerge();
+      showToast('이종 수단 환승 허브로 연결되었습니다.');
+      pendingTransfer = null;
+      document.getElementById('transferModal').classList.remove('open');
+      recalculateAll();
+    }
+  };
+
+  document.getElementById('btnNoTransfer').onclick = () => {
+    audio.playTick();
+    pendingTransfer = null;
+    document.getElementById('transferModal').classList.remove('open');
+    recalculateAll();
+  };
+
+  document.getElementById('undoStopBtn').onclick = () => {
+    const line = transitLines.find(l => l.id === selectedLineId);
+    if (!line || line.stationIds.length === 0) return;
+    if (line.id === 'L1' && line.stationIds.length <= 2) {
+      showToast('기본 노선은 최소 2개 정류장이 필요합니다.');
+      return;
+    }
+    const removedId = line.stationIds.pop();
+    const st = stations.find(s => s.id === removedId);
+    if (st) {
+      st.lines = st.lines.filter(id => id !== line.id);
+      cleanupOrphanStation(removedId);
+    }
+    audio.playCancel();
+    rebuildCohorts();
+    recalculateAll();
+  };
+
+  // =========================================================================
+  // 8. UI 동기화
+  // =========================================================================
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._tid);
+    t._tid = setTimeout(() => t.classList.remove('show'), 3200);
+  }
+
+  function syncUI() {
+    const dock = document.getElementById('paletteDock');
+    dock.innerHTML = '';
+    transitLines.forEach(l => {
+      const btn = document.createElement('button');
+      btn.className = 'line-circle-btn' + (!l.unlocked ? ' locked' : '') + (selectedLineId === l.id ? ' active' : '');
+      btn.style.background = l.color;
+      if (!l.unlocked) {
+        btn.innerHTML = '🔒';
+        btn.onclick = () => showToast('주간 도시계획 분기에서 신규 노선을 해금할 수 있습니다.');
+      } else {
+        btn.innerHTML = `<span>${l.short.replace(' ', '<br/>')}</span>`;
+        btn.onclick = () => {
+          audio.playPluck(3, 0.2);
+          selectedLineId = selectedLineId === l.id ? null : l.id;
+          openLinePanel();
+          syncUI();
+        };
+      }
+      dock.appendChild(btn);
+    });
+
+    if (selectedNpcId) {
+      const npc = sampleNPCs.find(n => n.id === selectedNpcId);
+      const coh = npc ? cohorts.find(c => c.id === npc.cohortId) : null;
+      if (npc && coh) {
+        const destZ = getZone(coh.primaryDestId) || getZone('COM1');
+        document.getElementById('npcInspector').classList.add('open');
+        document.getElementById('npcTitle').textContent = `${coh.homeLabel} (${coh.citizens.toLocaleString()}명)`;
+        document.getElementById('npcChainText').textContent = coh.hasLeisure
+          ? `${coh.homeLabel} → ${destZ.name} → 상권 여가 → 귀가`
+          : `${coh.homeLabel} → ${destZ.name} → 바로 귀가`;
+        document.getElementById('npcFeedbackText').textContent = coh.msg;
+      }
+    }
+  }
+
+  function openLinePanel() {
+    const panel = document.getElementById('linePanel');
+    if (!selectedLineId) { panel.classList.remove('open'); return; }
+    const line = transitLines.find(l => l.id === selectedLineId);
+    if (!line) return;
+    panel.classList.add('open');
+    document.getElementById('panelLineTitle').textContent = line.name;
+    document.getElementById('rngHeadway').value = line.headway;
+    document.getElementById('lblHeadway').textContent = `${line.headway}분`;
+    document.getElementById('rngFare').value = line.fare;
+    document.getElementById('lblFare').textContent = `${line.fare.toLocaleString()}원`;
+  }
+
+  document.getElementById('rngHeadway').addEventListener('input', e => {
+    const line = transitLines.find(l => l.id === selectedLineId);
+    if (!line) return;
+    line.headway = Number(e.target.value);
+    document.getElementById('lblHeadway').textContent = `${line.headway}분`;
+    recalculateAll();
+  });
+
+  document.getElementById('rngFare').addEventListener('input', e => {
+    const line = transitLines.find(l => l.id === selectedLineId);
+    if (!line) return;
+    line.fare = Number(e.target.value);
+    document.getElementById('lblFare').textContent = `${line.fare.toLocaleString()}원`;
+    recalculateAll();
+  });
+
+  document.getElementById('closePanel').onclick = () => { selectedLineId = null; openLinePanel(); syncUI(); audio.playCancel(); };
+  document.getElementById('closeNpc').onclick = () => { selectedNpcId = null; document.getElementById('npcInspector').classList.remove('open'); audio.playCancel(); };
+  document.getElementById('soundToggle').onclick = e => { audio.enabled = !audio.enabled; e.target.textContent = audio.enabled ? '🔊' : '🔇'; };
+  document.getElementById('themeToggle').onclick = e => {
+    document.body.classList.toggle('night');
+    e.target.textContent = document.body.classList.contains('night') ? '🌙' : '☀️';
+  };
+  document.querySelectorAll('.spd-btn[data-spd]').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('.spd-btn[data-spd]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      simSpeed = Number(btn.dataset.spd);
+    };
+  });
+  document.getElementById('weekJumpBtn').onclick = () => openWeeklyBranchModal();
+
+  // =========================================================================
+  // 9. 2D 도식화 렌더링 루프 (유기적 다각형 + 보로노이 커버리지 + 고무줄 드래그)
+  // =========================================================================
+  const getStyleVar = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+
+  function drawRiverAndRoads(dt) {
+    // 서부와 동부 권역 사이를 자연스럽게 흐르는 강 (nx ≈ 0.68 부근)
+    const rTop = toPx(0.68, -0.22);
+    const rC1 = toPx(0.655, 0.34);
+    const rC2 = toPx(0.705, 0.66);
+    const rBot = toPx(0.675, 1.25);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(rTop.x, rTop.y);
+    ctx.bezierCurveTo(rC1.x, rC1.y, rC2.x, rC2.y, rBot.x, rBot.y);
+    ctx.lineWidth = Math.max(26, W * 0.036);
+    ctx.strokeStyle = getStyleVar('--river');
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
+
+    // 활성 권역 간 도로망 및 실제 주행 승용차 렌더링
+    const casing = getStyleVar('--road-casing');
+    const fill = getStyleVar('--road-fill');
+    const bridge = getStyleVar('--bridge');
+    const isNight = document.body.classList.contains('night');
+
+    const activeRoads = arterialRoads.filter(r => getZone(r.zA).unlocked && getZone(r.zB).unlocked);
+    activeRoads.forEach((r, rIdx) => {
+      const p1 = toPx(getZone(r.zA).nx, getZone(r.zA).ny);
+      const p2 = toPx(getZone(r.zB).nx, getZone(r.zB).ny);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = r.bridge ? 18 : 14;
+      ctx.strokeStyle = r.bridge ? bridge : casing;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = fill;
+      ctx.stroke();
+
+      const carCount = Math.min(24, Math.max(1, Math.round((r.carVol / r.cap) * 18)));
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const angle = Math.atan2(dy, dx);
+
+      for (let i = 0; i < carCount; i++) {
+        const car = carPool[(rIdx * 24 + i) % carPool.length];
+        car.t = (car.t + car.baseSpd * r.speedRatio * dt * simSpeed * car.dir + 1) % 1;
+        const cx = p1.x + dx * car.t + nx * car.laneOffset;
+        const cy = p1.y + dy * car.t + ny * car.laneOffset;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+        ctx.fillStyle = isNight ? '#94a3b8' : '#64748b';
+        ctx.beginPath();
+        ctx.roundRect(-3.4, -1.8, 6.8, 3.6, 1.5);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    });
+  }
+
+  function drawZonesAndSubCatchments() {
+    const isNight = document.body.classList.contains('night');
+    const isDraggingLine = pointerState.down && (pointerState.mode === 'SEGMENT_DRAG' || pointerState.mode === 'END_DRAG');
+    const activeLineId = isDraggingLine ? pointerState.lineId : selectedLineId;
+    const activeLine = transitLines.find(l => l.id === activeLineId && l.unlocked);
+
+    zones.filter(z => z.unlocked).forEach(z => {
+      const polyPx = z.polygon.map(p => toPx(p.nx, p.ny));
+      const bounds = getZoneBounds(z);
+      const topCenter = toPx(z.nx, bounds.minY);
+      const centerPx = toPx(z.nx, z.ny);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.06)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 4;
+
+      traceRoundedPolygon(ctx, polyPx, 28);
+      ctx.fillStyle = isNight ? z.nightFill : z.dayFill;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+
+      // 유기적 다각형 내부 클리핑 -> 보로노이 커버리지 분할 + 건물 블록
+      ctx.save();
+      traceRoundedPolygon(ctx, polyPx, 28);
+      ctx.clip();
+
+      const showGhostSplit =
+        hoverPreview.active &&
+        hoverPreview.zoneId === z.id &&
+        !hoverPreview.snapStation &&
+        activeLine &&
+        (isDraggingLine || !hoverPreview.hoverLineId);
+
+      const ghostSeed = showGhostSplit
+        ? { id: 'GHOST', zoneId: z.id, nx: hoverPreview.nx, ny: hoverPreview.ny, isGhost: true }
+        : null;
+
+      const subCells = computeZoneSubCatchments(z, ghostSeed);
+
+      if (subCells.length >= 2) {
+        subCells.forEach((cell, idx) => {
+          if (cell.poly.length < 3) return;
+          ctx.beginPath();
+          cell.poly.forEach((pt, pIdx) => {
+            const p = toPx(pt.nx, pt.ny);
+            if (pIdx === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          });
+          ctx.closePath();
+
+          ctx.fillStyle = idx % 2 === 1
+            ? (showGhostSplit ? 'rgba(37, 99, 235, 0.11)' : 'rgba(0, 0, 0, 0.04)')
+            : 'transparent';
+          ctx.fill();
+
+          ctx.setLineDash(showGhostSplit ? [5, 4] : [3, 4]);
+          ctx.lineWidth = showGhostSplit ? 1.8 : 1.1;
+          ctx.strokeStyle = showGhostSplit ? 'rgba(37, 99, 235, 0.58)' : 'rgba(36, 40, 48, 0.22)';
+          ctx.stroke();
+
+          if (showGhostSplit) {
+            const cp = toPx(cell.centroid.nx, cell.centroid.ny);
+            ctx.setLineDash([]);
+            ctx.font = '800 11px -apple-system, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#2563eb';
+            ctx.fillText(`커버리지 ${Math.round(cell.ratio * 100)}%`, cp.x, cp.y + 18);
+          }
+        });
+      }
+
+      // 권역 레벨 건물 블록 (유기적 다각형 하단 안쪽에 자연스럽게 배치)
+      const botY = toPx(z.nx, bounds.maxY).y - 12;
+      const startX = centerPx.x - ((z.level - 1) * 17) / 2 - 6;
+      for (let i = 0; i < z.level; i++) {
+        const bx = startX + i * 17;
+        const bhgt = 11 + z.level * 4 + (i % 2) * 5;
+        ctx.fillStyle = z.buildColor;
+        ctx.globalAlpha = 0.78;
+        ctx.fillRect(bx, botY - bhgt, 12, bhgt);
+        if (z.level >= 2 || isNight) {
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(bx + 2.5, botY - bhgt + 4, 2.5, 2.5);
+          ctx.fillRect(bx + 7, botY - bhgt + 4, 2.5, 2.5);
+        }
+      }
+      ctx.globalAlpha = 1.0;
+      ctx.restore();
+
+      // 외곽 유기적 다각형 테두리
+      traceRoundedPolygon(ctx, polyPx, 28);
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = isNight ? z.nightStroke : z.dayStroke;
+      ctx.stroke();
+      ctx.restore();
+
+      // 권역 타이틀
+      ctx.save();
+      ctx.fillStyle = getStyleVar('--ink');
+      ctx.font = '800 12.5px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${z.name} Lv.${z.level}`, topCenter.x, topCenter.y - 8);
+      ctx.restore();
+    });
+  }
+
+  function drawTransitVehiclesAndStations(dt) {
+    const isSegDrag = pointerState.down && pointerState.mode === 'SEGMENT_DRAG';
+    const isEndDrag = pointerState.down && pointerState.mode === 'END_DRAG';
+    const activeLine = transitLines.find(l => l.id === selectedLineId && l.unlocked);
+
+    // 1) 확정 노선 그리기 (드래그 중인 구간은 실시간 고무줄로 휘어져 표시)
+    transitLines.filter(l => l.unlocked && l.stationIds.length >= 2).forEach(l => {
+      const isSel = selectedLineId === l.id;
+      const isHov = hoverPreview.hoverLineId === l.id;
+
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < l.stationIds.length; i++) {
+        const st = stations.find(s => s.id === l.stationIds[i]);
+        if (!st) continue;
+        const p = toPx(st.nx, st.ny);
+        if (i === 0) {
+          ctx.moveTo(p.x, p.y);
+        } else {
+          // 현재 이 구간(i-1 -> i)을 마우스로 잡아당기고 있다면 커서 위치를 경유해 휨
+          if (isSegDrag && pointerState.lineId === l.id && pointerState.segIdx === i - 1) {
+            ctx.lineTo(pointerState.currX, pointerState.currY);
+          }
+          ctx.lineTo(p.x, p.y);
+        }
+      }
+
+      // 선택/호버 시 은은한 외곽 하이라이트
+      if (isSel || isHov) {
+        ctx.save();
+        ctx.lineWidth = l.width + 7;
+        ctx.strokeStyle = l.color;
+        ctx.globalAlpha = isSel ? 0.22 : 0.14;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.lineWidth = isSel ? l.width + 1.8 : l.width;
+      ctx.strokeStyle = l.color;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // 2) 종점 드래그 시 연장 고무줄 선
+    if (isEndDrag) {
+      const dragLine = transitLines.find(l => l.id === pointerState.lineId);
+      const anchorSt = stations.find(s => s.id === pointerState.stationId);
+      if (dragLine && anchorSt) {
+        const ap = toPx(anchorSt.nx, anchorSt.ny);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(ap.x, ap.y);
+        ctx.lineTo(pointerState.currX, pointerState.currY);
+        ctx.setLineDash([6, 5]);
+        ctx.lineWidth = dragLine.width;
+        ctx.strokeStyle = dragLine.color;
+        ctx.globalAlpha = 0.65;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 3) 이종 수단 환승 허브 연결 캡슐
+    stations.forEach(st => {
+      const p1 = toPx(st.nx, st.ny);
+      st.linkedTransferIds.forEach(tid => {
+        const st2 = stations.find(s => s.id === tid);
+        if (!st2) return;
+        const p2 = toPx(st2.nx, st2.ny);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.24)';
+        ctx.stroke();
+        ctx.restore();
+      });
+    });
+
+    // 4) 실제 운행 차량(버스/지하철): 도로 정체 & 다중정차 지연이 물리 속도로 직결
+    transitLines.filter(l => l.unlocked && l.stationIds.length >= 2).forEach(l => {
+      const maxSeg = l.stationIds.length - 1;
+      l.vehicles.forEach(v => {
+        if (v.segIdx >= maxSeg) v.segIdx = maxSeg - 1;
+        if (v.segIdx < 0) v.segIdx = 0;
+
+        const fromId = v.dir === 1 ? l.stationIds[v.segIdx] : l.stationIds[v.segIdx + 1];
+        const toId = v.dir === 1 ? l.stationIds[v.segIdx + 1] : l.stationIds[v.segIdx];
+        const stFrom = stations.find(s => s.id === fromId);
+        const stTo = stations.find(s => s.id === toId);
+        if (!stFrom || !stTo) return;
+
+        if (v.dwellTimer > 0) {
+          v.dwellTimer -= dt * simSpeed;
+        } else {
+          const segMin = l.segTravelMin[`${fromId}_${toId}`] || 6;
+          const progressPerSec = 1.65 / Math.max(2.0, segMin);
+          v.t += progressPerSec * dt * simSpeed;
+
+          if (v.t >= 1) {
+            v.t = 0;
+            v.dwellTimer = l.stopDwellSec[toId] || 0.35;
+            if (v.dir === 1) {
+              if (v.segIdx < maxSeg - 1) v.segIdx++;
+              else v.dir = -1;
+            } else {
+              if (v.segIdx > 0) v.segIdx--;
+              else v.dir = 1;
+            }
+          }
+        }
+
+        const pA = toPx(stFrom.nx, stFrom.ny);
+        const pB = toPx(stTo.nx, stTo.ny);
+        const vx = pA.x + (pB.x - pA.x) * v.t;
+        const vy = pA.y + (pB.y - pA.y) * v.t;
+        const ang = Math.atan2(pB.y - pA.y, pB.x - pA.x);
+
+        ctx.save();
+        ctx.translate(vx, vy);
+        ctx.rotate(ang);
+        ctx.fillStyle = l.color;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        const len = l.superMode === 'SUBWAY' ? 18 : 12;
+        const thick = l.superMode === 'SUBWAY' ? 8 : 6.5;
+        ctx.beginPath();
+        ctx.roundRect(-len / 2, -thick / 2, len, thick, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      });
+    });
+
+    // 5) 정류장 노드 & 자연스러운 대기 승객 점
+    stations.forEach(st => {
+      const p = toPx(st.nx, st.ny);
+      const isHub = st.lines.length >= 2;
+      const mainLine = transitLines.find(l => l.id === st.lines[0]);
+
+      const dotCount = Math.min(10, Math.floor(st.queueLoad / 320));
+      for (let i = 0; i < dotCount; i++) {
+        const angle = -Math.PI * 0.75 + i * 0.42;
+        const rad = (isHub ? 15 : 12.5) + (i >= 6 ? 4.5 : 0);
+        ctx.beginPath();
+        ctx.arc(p.x + Math.cos(angle) * rad, p.y + Math.sin(angle) * rad, 2.1, 0, Math.PI * 2);
+        ctx.fillStyle = getStyleVar('--ink');
+        ctx.globalAlpha = 0.65;
+        ctx.fill();
+        ctx.globalAlpha = 1.0;
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isHub ? 10.5 : 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = isHub ? 4 : 3;
+      ctx.strokeStyle = isHub ? '#0f172a' : (mainLine ? mainLine.color : '#64748b');
+      ctx.stroke();
+
+      if (isHub && mainLine) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = mainLine.color;
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+
+    // 6) 뿌연 고스트 미리보기 (일반 확장 & 구간 드래그 신설 모두 지원)
+    const ghostLine = isSegDrag || isEndDrag
+      ? transitLines.find(l => l.id === pointerState.lineId)
+      : activeLine;
+
+    if (hoverPreview.active && ghostLine && (isSegDrag || isEndDrag || !hoverPreview.hoverLineId)) {
+      const gp = toPx(hoverPreview.nx, hoverPreview.ny);
+      ctx.save();
+      ctx.globalAlpha = 0.48;
+
+      // 일반 모드일 때 가장 가까운 종점에서 이어지는 점선 미리보기
+      if (!isSegDrag && !isEndDrag && ghostLine.stationIds.length >= 1) {
+        const firstSt = stations.find(s => s.id === ghostLine.stationIds[0]);
+        const lastSt = stations.find(s => s.id === ghostLine.stationIds[ghostLine.stationIds.length - 1]);
+        let anchor = lastSt;
+        if (firstSt && lastSt && ghostLine.stationIds.length >= 2) {
+          const dF = Math.hypot(hoverPreview.nx - firstSt.nx, hoverPreview.ny - firstSt.ny);
+          const dL = Math.hypot(hoverPreview.nx - lastSt.nx, hoverPreview.ny - lastSt.ny);
+          if (dF < dL) anchor = firstSt;
+        }
+        if (anchor) {
+          const lp = toPx(anchor.nx, anchor.ny);
+          ctx.beginPath();
+          ctx.moveTo(lp.x, lp.y);
+          ctx.lineTo(gp.x, gp.y);
+          ctx.setLineDash([6, 5]);
+          ctx.lineWidth = ghostLine.width;
+          ctx.strokeStyle = ghostLine.color;
+          ctx.stroke();
+        }
+      }
+
+      ctx.beginPath();
+      ctx.arc(gp.x, gp.y, 16, 0, Math.PI * 2);
+      ctx.fillStyle = ghostLine.color;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(gp.x, gp.y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawNPCs(dt) {
+    sampleNPCs.forEach(npc => {
+      const coh = cohorts.find(c => c.id === npc.cohortId);
+      if (!coh) return;
+      npc.phase = (npc.phase + npc.speed * dt * simSpeed) % 1;
+
+      const pHome = toPx(coh.centroid.nx, coh.centroid.ny);
+      const destZ = getZone(coh.primaryDestId) || getZone('COM1');
+      const pDest = toPx(destZ.nx, destZ.ny);
+
+      const t = npc.phase < 0.5 ? npc.phase * 2 : (1 - npc.phase) * 2;
+      npc.x = pHome.x + (pDest.x - pHome.x) * t;
+      npc.y = pHome.y + (pDest.y - pHome.y) * t;
+
+      const avgSat = (coh.transitSat + coh.lifeSat) / 2;
+      const ringCol = avgSat >= 0.72 ? '#16a34a' : avgSat >= 0.52 ? '#f59e0b' : '#ef4444';
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(npc.x, npc.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = ringCol;
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  // =========================================================================
+  // 10. 메인 루프
+  // =========================================================================
+  const days = ['월', '화', '수', '목', '금', '토', '일'];
+  let lastT = performance.now();
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+
+    if (!isPausedForBranch) {
+      dayProgress += (dt / 8) * simSpeed;
+      if (dayProgress >= 1) {
+        dayProgress -= 1;
+        dayIdx++;
+        if (dayIdx >= 7) {
+          dayIdx = 0;
+          openWeeklyBranchModal();
+        }
+      }
+    }
+
+    // 시차 점진 스코어 갱신
+    updateScoreDisplay(dt);
+
+    const hourOfDay = 6 + dayProgress * 18;
+    const hh = String(Math.floor(hourOfDay)).padStart(2, '0');
+    const mm = String(Math.floor((hourOfDay % 1) * 60)).padStart(2, '0');
+    document.getElementById('timePhaseLabel').textContent =
+      `${hh}:${mm} ${hourOfDay < 11 ? '오전 통근' : hourOfDay < 17 ? '주간 생활' : '퇴근·여가'}`;
+
+    const weekFrac = (dayIdx + dayProgress) / 7;
+    document.getElementById('clockArc').style.strokeDashoffset = (88 * (1 - weekFrac)).toFixed(1);
+    document.getElementById('dayText').textContent = days[dayIdx];
+
+    ctx.clearRect(0, 0, W, H);
+    drawRiverAndRoads(dt);
+    drawZonesAndSubCatchments();
+    drawTransitVehiclesAndStations(dt);
+    drawNPCs(dt);
+
+    requestAnimationFrame(frame);
+  }
+
+  // 초기 부팅 (노선 미선택 상태로 깔끔하게 시작 -> 지도 위 노선 직접 클릭 테스트 가능)
+  rebuildCohorts();
+  recalculateAll();
+  updateScoreDisplay(0.1);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
