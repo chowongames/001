@@ -3,6 +3,30 @@
   const ctx = canvas.getContext('2d');
 
   // =========================================================================
+  // 0. 하단 패널의 요금·배차 슬라이더 영역을 '직관적 차량 증차(-/+)' UI로 자동 교체
+  // =========================================================================
+  const slidersWrap = document.querySelector('#linePanel .sliders');
+  if (slidersWrap) {
+    slidersWrap.style.display = 'flex';
+    slidersWrap.style.alignItems = 'center';
+    slidersWrap.style.justifyContent = 'space-between';
+    slidersWrap.style.gap = '10px';
+    slidersWrap.style.padding = '8px 12px';
+    slidersWrap.style.borderRadius = '13px';
+    slidersWrap.style.background = 'rgba(128, 128, 128, 0.08)';
+    slidersWrap.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:2px;">
+        <span style="font-size:12px;font-weight:800;color:var(--ink);" id="lblFleetLine">투입 차량: 1대</span>
+        <span style="font-size:10.5px;font-weight:700;color:var(--muted);" id="lblFleetAvail">도시 여유 차량: 0대</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="undo-btn" id="btnVehMinus" style="padding:5px 12px;font-size:13px;font-weight:900;">−</button>
+        <button type="button" class="undo-btn" id="btnVehPlus" style="padding:5px 12px;font-size:13px;font-weight:900;">＋</button>
+      </div>
+    `;
+  }
+
+  // =========================================================================
   // 1. 절차적 펜타토닉 사운드 엔진
   // =========================================================================
   class ProceduralAudio {
@@ -56,7 +80,7 @@
   function updateViewTransform() {
     const padX = 28;
     const padTop = W <= 1040 ? 136 : 96;
-    const padBottom = 228;
+    const padBottom = 216;
     const availW = Math.max(300, W - padX * 2);
     const availH = Math.max(220, H - padTop - padBottom);
     baseScale = Math.min(availW / WORLD_W, availH / WORLD_H);
@@ -90,7 +114,7 @@
   };
 
   // =========================================================================
-  // 3. 기하학 & 45°/90° 옥틸리니어 노선도 유틸
+  // 3. 기하학 & 유기적 비정형 다각형 유틸
   // =========================================================================
   function distToSegment(px, py, ax, ay, bx, by) {
     const abx = bx - ax, aby = by - ay, lenSq = abx * abx + aby * aby;
@@ -211,61 +235,6 @@
     return a;
   }
 
-  // 두 정류장 사이를 45°/90° 지하철 노선도 스타일(옥틸리니어)로 꺾어 반환
-  function getOctilinearSegmentPts(lineId, stA, stB) {
-    const rev = stA.id > stB.id;
-    const s1 = rev ? stB : stA;
-    const s2 = rev ? stA : stB;
-    const p1 = toPx(s1.wx, s1.wy);
-    const p2 = toPx(s2.wx, s2.wy);
-    const dx = p2.x - p1.x, dy = p2.y - p1.y;
-    const adx = Math.abs(dx), ady = Math.abs(dy);
-    const off = getCanonicalSegmentOffsetPx(lineId, s1.id, s2.id);
-
-    let pts;
-    if (adx < 12 || ady < 12 || Math.abs(adx - ady) < 12) {
-      pts = [{ x: p1.x, y: p1.y }, { x: p2.x, y: p2.y }];
-    } else {
-      const diag = Math.min(adx, ady);
-      const elbow = adx > ady
-        ? { x: p2.x - Math.sign(dx) * diag, y: p1.y }
-        : { x: p1.x, y: p2.y - Math.sign(dy) * diag };
-      pts = [{ x: p1.x, y: p1.y }, elbow, { x: p2.x, y: p2.y }];
-    }
-
-    if (off !== 0) {
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len, ny = dx / len;
-      pts = pts.map(p => ({ x: p.x + nx * off, y: p.y + ny * off }));
-    }
-    return rev ? pts.reverse() : pts;
-  }
-
-  function samplePolylineAtDist(pts, dist) {
-    let total = 0;
-    const lens = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
-      lens.push(l);
-      total += l;
-    }
-    if (total < 1e-4) return { x: pts[0].x, y: pts[0].y, ang: 0, total: 1 };
-    const d = Math.max(0, Math.min(total, dist));
-    let acc = 0;
-    for (let i = 0; i < lens.length; i++) {
-      const l = lens[i];
-      if (acc + l >= d || i === lens.length - 1) {
-        const t = l > 1e-6 ? Math.max(0, Math.min(1, (d - acc) / l)) : 0;
-        const a = pts[i], b = pts[i + 1];
-        return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, ang: Math.atan2(b.y - a.y, b.x - a.x), total };
-      }
-      acc += l;
-    }
-    const last = pts[pts.length - 1], prev = pts[pts.length - 2];
-    return { x: last.x, y: last.y, ang: Math.atan2(last.y - prev.y, last.x - prev.x), total };
-  }
-
-  // 타 권역·강 겹침을 엄격히 차단하는 유기적 권역 확장
   function autoExpandZoneOrganically(zone) {
     if (zone.expandCount >= 2) return false;
     let bestPoly = null, bestScore = -Infinity;
@@ -288,7 +257,6 @@
         return { wx: p.wx * 0.76 + (prev.wx + next.wx) * 0.12, wy: p.wy * 0.76 + (prev.wy + next.wy) * 0.12 };
       });
 
-      // 타 권역 겹침 또는 강 침범 시 즉시 후보 탈락
       let invalid = false;
       for (const other of zones.filter(o => o.unlocked && o.id !== zone.id)) {
         if (smooth.some(pt => pointInPolygon(pt.wx, pt.wy, other.polygon))) { invalid = true; break; }
@@ -296,8 +264,7 @@
       if (!invalid && smooth.some(pt => Math.abs(pt.wx - RIVER_X) < 52)) invalid = true;
       if (invalid) continue;
 
-      const gain = polygonArea(smooth) - polygonArea(zone.polygon);
-      const score = gain + Math.random() * 400;
+      const score = (polygonArea(smooth) - polygonArea(zone.polygon)) + Math.random() * 400;
       if (score > bestScore) { bestScore = score; bestPoly = smooth; }
     }
 
@@ -314,32 +281,33 @@
   }
 
   // =========================================================================
-  // 4. 3대 수단 정의 (고유색 분리), 타이트한 상한선, 보유 차량·교량 자원
+  // 4. 3대 수단 정의 (요금·배차 슬라이더 제거, 보유 차량 직관 배치)
   // =========================================================================
-  const MAX_LINES = { VILLAGE: 3, TRUNK: 2, SUBWAY: 3 }; // 총 최대 8개 노선
+  const MAX_LINES = { VILLAGE: 3, TRUNK: 2, SUBWAY: 3 };
+  const MAX_VEHICLES_PER_LINE = 5;
 
   const MODE_CONFIG = {
     VILLAGE: {
-      label: '마을버스', superMode: 'BUS', coverageR: 72, capPerHour: 1800,
-      defaultHeadway: 12, defaultFare: 1200,
-      palette: ['#16a34a', '#65a30d', '#0d9488'], // 초록 / 라임 / 청록
+      label: '마을버스', superMode: 'BUS', coverageR: 72,
+      capPerVehicle: 1100, laneW: 5.8,
+      palette: ['#16a34a', '#65a30d', '#0d9488'],
       physics: { vMax: 155, dOpt: 170, tBase: 0.85, gamma: 0.45, t0: 0.38, alpha: 0.0009, beta: 1.6 }
     },
     TRUNK: {
-      label: '간선버스', superMode: 'BUS', coverageR: 98, capPerHour: 3000,
-      defaultHeadway: 10, defaultFare: 1500,
-      palette: ['#2563eb', '#0284c7'], // 파랑 / 하늘
+      label: '간선버스', superMode: 'BUS', coverageR: 98,
+      capPerVehicle: 1850, laneW: 7.4,
+      palette: ['#2563eb', '#0284c7'],
       physics: { vMax: 205, dOpt: 280, tBase: 1.35, gamma: 0.85, t0: 0.45, alpha: 0.00075, beta: 1.8 }
     },
     SUBWAY: {
-      label: '지하철', superMode: 'SUBWAY', coverageR: 136, capPerHour: 7200,
-      defaultHeadway: 8, defaultFare: 1700,
-      palette: ['#f97316', '#9333ea', '#e11d48'], // 주황 / 보라 / 진홍
+      label: '지하철', superMode: 'SUBWAY', coverageR: 136,
+      capPerVehicle: 4400, laneW: 9.0,
+      palette: ['#f97316', '#9333ea', '#e11d48'],
       physics: { vMax: 350, dOpt: 400, tBase: 2.1, gamma: 1.6, t0: 0.55, alpha: 0.00045, beta: 2.2 }
     }
   };
 
-  // 한정 전략 자원 (노선 상한, 보유 차량 대수, 강 횡단 통행권, 환승역 처리 효율)
+  // 한정 전략 자원 (노선 상한, 보유 차량 수, 강 횡단 통행권, 환승역 처리 효율)
   const lineAllowance = { VILLAGE: 1, TRUNK: 1, SUBWAY: 0 };
   const fleetAllowance = { BUS: 4, SUBWAY: 0 };
   let riverCrossingsAllowed = 1;
@@ -350,26 +318,16 @@
     return Math.max(0, Math.min(lineAllowance[modeKey], MAX_LINES[modeKey]) - used);
   }
 
-  function getRequiredVehicles(headway) {
-    if (headway >= 15) return 1;
-    if (headway >= 11) return 2;
-    if (headway >= 7) return 3;
-    if (headway >= 4) return 4;
-    return 5;
-  }
-
-  function getMinHeadwayForVehicles(maxVeh) {
-    if (maxVeh >= 5) return 2;
-    if (maxVeh === 4) return 4;
-    if (maxVeh === 3) return 7;
-    if (maxVeh === 2) return 11;
-    return 15;
+  // 투입 차량 수 -> 내부 유효 배차간격 자동 환산 (UI 비노출)
+  function getEffectiveHeadway(line) {
+    const cnt = Math.max(1, line.vehicleCount);
+    return Math.max(3.0, 16.0 / cnt);
   }
 
   function getUsedFleet(superMode, excludeLineId = null) {
     return transitLines
       .filter(l => l.superMode === superMode && l.stationIds.length >= 2 && l.id !== excludeLineId)
-      .reduce((sum, l) => sum + getRequiredVehicles(l.headway), 0);
+      .reduce((sum, l) => sum + Math.max(1, l.vehicleCount), 0);
   }
 
   function getRemainingFleet(superMode, excludeLineId = null) {
@@ -579,8 +537,8 @@
   let transitLines = [
     {
       id: 'L1', name: '마을 01', modeKey: 'VILLAGE', superMode: 'BUS',
-      color: MODE_CONFIG.VILLAGE.palette[0], capPerHour: MODE_CONFIG.VILLAGE.capPerHour,
-      stationIds: ['ST_1', 'ST_2'], headway: 14, fare: 1500,
+      color: MODE_CONFIG.VILLAGE.palette[0],
+      stationIds: ['ST_1', 'ST_2'], vehicleCount: 2,
       segTravelMin: {}, segLoad: {}, stopDwellSec: {}, vehicles: [],
       dailyRiders: 0, popularityPct: 100, peakLoad: 0.4, congestionLabel: '여유'
     }
@@ -595,9 +553,8 @@
         : `${cfg.label} 노선권이 부족합니다. 주간 정산에서 확보하세요.`);
       return;
     }
-    const availFleet = getRemainingFleet(cfg.superMode);
-    if (availFleet <= 0) {
-      showToast(`잔여 ${cfg.superMode === 'SUBWAY' ? '전동차' : '버스'}가 없습니다! 기존 노선 배차를 늘려 차량을 확보하세요.`);
+    if (getRemainingFleet(cfg.superMode) <= 0) {
+      showToast(`잔여 ${cfg.superMode === 'SUBWAY' ? '전동차' : '버스'}가 없습니다! 기존 노선 차량을 줄여 여유 차량을 확보하세요.`);
       return;
     }
     const existing = transitLines.filter(l => l.modeKey === modeKey);
@@ -606,14 +563,11 @@
     const num = String(existing.length + 1).padStart(2, '0');
     const prefix = modeKey === 'VILLAGE' ? '마을' : modeKey === 'TRUNK' ? '간선' : '';
 
-    let initHeadway = cfg.defaultHeadway;
-    if (getRequiredVehicles(initHeadway) > availFleet) initHeadway = getMinHeadwayForVehicles(availFleet);
-
     const newLine = {
       id: `L${lineSeq++}`,
       name: modeKey === 'SUBWAY' ? `${existing.length + 1}호선` : `${prefix} ${num}`,
-      modeKey, superMode: cfg.superMode, color, capPerHour: cfg.capPerHour,
-      stationIds: [], headway: initHeadway, fare: cfg.defaultFare,
+      modeKey, superMode: cfg.superMode, color,
+      stationIds: [], vehicleCount: 1,
       segTravelMin: {}, segLoad: {}, stopDwellSec: {}, vehicles: [],
       dailyRiders: 0, popularityPct: 0, peakLoad: 0, congestionLabel: '미개통'
     };
@@ -643,12 +597,28 @@
     showToast(`[${line.name}] 삭제 완료 (노선권·차량·강 횡단권 반환)`);
   }
 
+  function adjustLineVehicles(delta) {
+    const line = transitLines.find(l => l.id === selectedLineId);
+    if (!line) return;
+    const next = line.vehicleCount + delta;
+    if (next < 1) { showToast('운행 노선에는 최소 1대의 차량이 필요합니다.'); return; }
+    if (next > MAX_VEHICLES_PER_LINE) { showToast(`노선당 최대 ${MAX_VEHICLES_PER_LINE}${line.superMode === 'SUBWAY' ? '편성' : '대'}까지 투입할 수 있습니다.`); return; }
+    if (delta > 0 && line.stationIds.length >= 2 && getRemainingFleet(line.superMode) <= 0) {
+      audio.playCancel();
+      showToast(`여유 ${line.superMode === 'SUBWAY' ? '전동차' : '버스'}가 없습니다! 다른 노선에서 감차하거나 주간 정산을 기다리세요.`);
+      return;
+    }
+    line.vehicleCount = next;
+    audio.playPluck(delta > 0 ? 5 : 2, 0.22);
+    recalculateAll();
+  }
+
   const CATEGORY_WEIGHT = { RESIDENTIAL: 0.55, COMMERCIAL: 1.35, BUSINESS: 1.65, MIXED: 2.05 };
   let globalBusSpeedRatio = 0.62;
   let pendingTransfer = null;
 
   // =========================================================================
-  // 5. 코호트, 통계, 클릭 연동 뉴스 티커, 시차 스코어링
+  // 5. 코호트, 통계, 클릭 연동 뉴스 티커, 시차 스코어링 (요금 요소 제거)
   // =========================================================================
   let cohorts = [], activeFlowGroups = [];
   let highlightedFlowId = null, pinnedFlowId = null, flowFilterLineId = null;
@@ -751,12 +721,8 @@
 
   function rebuildNewsTickerPool() {
     const pool = [];
-    transitLines.filter(l => l.stationIds.length >= 2 && l.fare >= 2000).forEach(l => {
-      const z = zones.find(x => x.unlocked && x.category === 'RESIDENTIAL') || zones[0];
-      pool.push({ tag: '요금 불만', cls: 'warn', targetType: 'LINE', targetId: l.id, text: `${z.name} 주민들이 [${l.name}] 요금(${l.fare.toLocaleString()}원)이 너무 비싸다고 아우성입니다.` });
-    });
     transitLines.filter(l => l.stationIds.length >= 2 && l.peakLoad >= 1.05).forEach(l => {
-      pool.push({ tag: '혼잡 경보', cls: 'alert', targetType: 'LINE', targetId: l.id, text: `[${l.name}] 노선에 승객이 몰려 출퇴근길이 극심한 혼잡을 빚고 있습니다.` });
+      pool.push({ tag: '혼잡 경보', cls: 'alert', targetType: 'LINE', targetId: l.id, text: `[${l.name}] 노선에 승객이 몰려 출퇴근길이 극심한 혼잡을 빚고 있습니다. 차량 증차를 검토해 보세요.` });
     });
     const busySt = [...stations].sort((a, b) => b.queueLoad - a.queueLoad)[0];
     if (busySt && busySt.queueLoad >= 1000) {
@@ -769,7 +735,7 @@
       const bus = transitLines.find(l => l.superMode === 'BUS' && l.stationIds.length >= 2);
       pool.push({ tag: '도로 정체', cls: 'alert', targetType: bus ? 'LINE' : null, targetId: bus ? bus.id : null, text: '자가용 증가로 간선도로가 정체되면서 시내버스 통행 속도가 크게 떨어졌습니다.' });
     } else if (globalBusSpeedRatio >= 0.98 && targetScore.transitPct >= 68) {
-      pool.push({ tag: '교통 호평', cls: 'good', targetType: null, targetId: null, text: '대중교통 분담률이 높아져 도로 정체가 해소되고 버스 운행이 매우 쾌적합니다.' });
+      pool.push({ tag: '교통 호평', cls: 'good', targetType: null, targetId: null, text: '대중교통 이용률이 높아 도로 정체가 해소되고 버스 운행이 매우 쾌적합니다.' });
     }
     const topLine = [...transitLines].sort((a, b) => b.dailyRiders - a.dailyRiders)[0];
     if (topLine && topLine.dailyRiders >= 400 && topLine.peakLoad < 1.05) {
@@ -808,8 +774,8 @@
       const l = transitLines.find(x => x.id === lid);
       if (!l || l.stationIds.length < 2) return;
       const key = `${startStationId}|${lid}`;
-      const initTime = l.headway * 0.5 + 3.5;
-      dist[key] = { cost: initTime + l.fare / 260, minutes: initTime, fare: l.fare, transfers: 0, stopsTraversed: 0 };
+      const initTime = getEffectiveHeadway(l) * 0.5 + 3.0;
+      dist[key] = { cost: initTime, minutes: initTime, transfers: 0, stopsTraversed: 0 };
       queue.push(key);
     });
 
@@ -834,7 +800,7 @@
         const segMin = segTimesMap[`${uLineId}_${uStId}_${vStId}`] || 5;
         const vKey = `${vStId}|${uLineId}`, nextCost = uState.cost + segMin;
         if (!dist[vKey] || nextCost < dist[vKey].cost) {
-          dist[vKey] = { cost: nextCost, minutes: uState.minutes + segMin, fare: uState.fare, transfers: uState.transfers, stopsTraversed: uState.stopsTraversed + 1 };
+          dist[vKey] = { cost: nextCost, minutes: uState.minutes + segMin, transfers: uState.transfers, stopsTraversed: uState.stopsTraversed + 1 };
           prev[vKey] = { fromKey: uKey, type: 'RIDE', lineId: uLineId, fromSt: uStId, toSt: vStId };
           queue.push(vKey);
         }
@@ -845,12 +811,11 @@
           if (nextLid === uLineId) return;
           const nextLine = transitLines.find(l => l.id === nextLid);
           if (!nextLine || nextLine.stationIds.length < 2) return;
-          const waitMin = nextLine.headway * 0.5 + (nextLine.superMode === uLine.superMode ? 2.0 : 3.0) / hubCapacityBonus;
-          const nextFare = Math.max(uState.fare, nextLine.fare) + 100;
-          const nextCost = uState.cost + waitMin + (nextFare - uState.fare) / 260;
+          const waitMin = getEffectiveHeadway(nextLine) * 0.5 + (nextLine.superMode === uLine.superMode ? 2.0 : 3.0) / hubCapacityBonus;
+          const nextCost = uState.cost + waitMin;
           const vKey = `${uStId}|${nextLid}`;
           if (!dist[vKey] || nextCost < dist[vKey].cost) {
-            dist[vKey] = { cost: nextCost, minutes: uState.minutes + waitMin, fare: nextFare, transfers: uState.transfers + 1, stopsTraversed: uState.stopsTraversed };
+            dist[vKey] = { cost: nextCost, minutes: uState.minutes + waitMin, transfers: uState.transfers + 1, stopsTraversed: uState.stopsTraversed };
             prev[vKey] = { fromKey: uKey, type: 'TRANSFER' };
             queue.push(vKey);
           }
@@ -872,7 +837,7 @@
   function syncVehiclesForLines() {
     transitLines.forEach(l => {
       if (l.stationIds.length < 2) { l.vehicles = []; return; }
-      const desiredCount = getRequiredVehicles(l.headway);
+      const desiredCount = Math.max(1, l.vehicleCount);
       while (l.vehicles.length < desiredCount) {
         const idx = l.vehicles.length;
         l.vehicles.push({ segIdx: Math.min(l.stationIds.length - 2, idx % Math.max(1, l.stationIds.length - 1)), dir: idx % 2 === 0 ? 1 : -1, t: (idx * 0.27) % 1, dwellTimer: 0, px: 0, py: 0 });
@@ -902,7 +867,7 @@
     for (let pass = 0; pass < 2; pass++) {
       segTimesMap = {};
       transitLines.filter(l => l.stationIds.length >= 2).forEach(l => {
-        const hourlyCap = l.capPerHour * (10 / l.headway);
+        const hourlyCap = MODE_CONFIG[l.modeKey].capPerVehicle * Math.max(1, l.vehicleCount);
         let peakL = 0;
         for (let i = 0; i < l.stationIds.length - 1; i++) {
           const sA = stations.find(s => s.id === l.stationIds[i]), sB = stations.find(s => s.id === l.stationIds[i + 1]);
@@ -950,14 +915,12 @@
 
           if (item.path) {
             min = item.path.minutes;
-            const fare = item.path.fare, delayRatio = min / Math.max(10, idealMin);
-            const farePen = Math.max(0, (fare - 1350) / 1000) * 0.22;
-            const fareBon = Math.max(0, (1350 - fare) / 1000) * 0.14;
-            const timePen = Math.max(0, delayRatio - 1.05) * 0.24;
-            share = Math.max(0.2, Math.min(0.96, 0.85 - farePen + fareBon - timePen));
+            const delayRatio = min / Math.max(10, idealMin);
+            const timePen = Math.max(0, delayRatio - 1.02) * 0.28;
+            share = Math.max(0.24, Math.min(0.95, 0.88 - timePen));
 
             let pathMaxLoad = 0;
-            const transitUsers = subFlow * share * (delayRatio <= 1.25 ? 1.18 : 1.0);
+            const transitUsers = subFlow * share * (delayRatio <= 1.25 ? 1.15 : 1.0);
             const usedLines = new Set();
 
             item.path.segments.forEach((seg, sIdx) => {
@@ -979,9 +942,9 @@
 
             if (pass === 1) usedLines.forEach(lid => lineRiders[lid] = (lineRiders[lid] || 0) + transitUsers);
 
-            const crowdPen = Math.min(0.28, Math.max(0, pathMaxLoad - 1.1) * 0.2);
+            const crowdPen = Math.min(0.32, Math.max(0, pathMaxLoad - 1.05) * 0.24);
             const effSat = Math.max(0.32, Math.min(1.0, 1.0 - Math.max(0, delayRatio - 0.95) * 0.34));
-            tSat = Math.max(0.22, Math.min(1.0, effSat - farePen * 0.65 - crowdPen));
+            tSat = Math.max(0.22, Math.min(1.0, effSat - crowdPen));
             const leisureBonus = (delayRatio <= 1.25 && share >= 0.55) ? 0.18 : (delayRatio <= 1.55 ? 0.06 : -0.05);
             lSat = Math.max(0.25, Math.min(1.0, 0.56 + leisureBonus + (item.destZ.level - 1) * 0.04));
 
@@ -1002,7 +965,7 @@
 
           if (pass === 1 && carUsers >= 60) {
             const cKey = `CAR_${c.homeZoneId}_${item.destZ.id}_${c.homeStationId ? 'OPT' : 'OUT'}`;
-            if (!flowAcc[cKey]) flowAcc[cKey] = { id: cKey, type: 'CAR', fromZoneId: c.homeZoneId, toZoneId: item.destZ.id, lineSeq: [], reason: c.homeStationId ? '요금·배차 이탈' : '동심원 커버리지 밖', riders: 0, minW: 0, satW: 0 };
+            if (!flowAcc[cKey]) flowAcc[cKey] = { id: cKey, type: 'CAR', fromZoneId: c.homeZoneId, toZoneId: item.destZ.id, lineSeq: [], reason: c.homeStationId ? '이동시간·혼잡 이탈' : '동심원 커버리지 밖', riders: 0, minW: 0, satW: 0 };
             flowAcc[cKey].riders += carUsers;
             flowAcc[cKey].minW += (idealMin * 1.65) * carUsers;
             flowAcc[cKey].satW += 0.25 * carUsers;
@@ -1041,7 +1004,10 @@
       st.dailyRiders = Math.round(stRiders[st.id] || 0);
       const pr = st.dailyRiders / maxStRiders;
       st.popularityLabel = st.dailyRiders < 50 ? '한산' : pr >= 0.78 ? '최고 인기' : pr >= 0.45 ? '인기 높음' : '보통';
-      const capSum = st.lines.reduce((acc, lid) => { const l = transitLines.find(x => x.id === lid); return acc + (l ? l.capPerHour * (10 / l.headway) : 0); }, 0);
+      const capSum = st.lines.reduce((acc, lid) => {
+        const l = transitLines.find(x => x.id === lid);
+        return acc + (l ? MODE_CONFIG[l.modeKey].capPerVehicle * Math.max(1, l.vehicleCount) : 0);
+      }, 0);
       st.congestionLabel = formatCongestionLabel(st.queueLoad / Math.max(400, capSum * 0.55 * hubCapacityBonus));
     });
 
@@ -1197,18 +1163,74 @@
   document.getElementById('btnWeeklyConfirm').onclick = () => { audio.playTick(); closeWeeklyModal(); };
 
   // =========================================================================
-  // 7. 공유 구간 오프셋, 조랭이떡 환승역 & 인터랙션
+  // 7. 공용 다색 버스 도로(Corridor Bundling) 좌표 계산 & 조랭이떡 환승역
   // =========================================================================
-  function getCanonicalSegmentOffsetPx(lineId, id1, id2) {
-    const key = `${id1}_${id2}`, sharing = [];
+  // 같은 (stA, stB) 구간을 지나는 버스 노선들을 하나의 넓은 도로(다색 차선)로 묶고,
+  // 지하철과 겹칠 경우 서로 가리지 않도록 살짝 분리해 정확한 차선 오프셋을 반환
+  function getCorridorLayout(stAId, stBId, excludeDrag = null) {
+    const id1 = stAId < stBId ? stAId : stBId;
+    const id2 = stAId < stBId ? stBId : stAId;
+    const key = `${id1}_${id2}`;
+
+    const busLines = [];
+    const subLines = [];
+
     transitLines.filter(l => l.stationIds.length >= 2).forEach(l => {
       for (let i = 0; i < l.stationIds.length - 1; i++) {
+        if (excludeDrag && excludeDrag.lineId === l.id && excludeDrag.segIdx === i) continue;
         const a = l.stationIds[i], b = l.stationIds[i + 1];
-        if ((a < b ? `${a}_${b}` : `${b}_${a}`) === key) { sharing.push(l.id); break; }
+        if ((a < b ? `${a}_${b}` : `${b}_${a}`) === key) {
+          if (l.superMode === 'BUS') busLines.push(l);
+          else subLines.push(l);
+          break;
+        }
       }
     });
-    if (sharing.length <= 1) return 0;
-    return (sharing.indexOf(lineId) - (sharing.length - 1) / 2) * 8.5;
+
+    const hasBoth = busLines.length > 0 && subLines.length > 0;
+    const laneGap = 1.6;
+    const busLaneWidths = busLines.map(l => MODE_CONFIG[l.modeKey].laneW);
+    const totalBusInnerW = busLaneWidths.reduce((s, w) => s + w, 0) + Math.max(0, busLines.length - 1) * laneGap;
+    const totalSubSpan = Math.max(0, subLines.length - 1) * 12.5 + (subLines.length ? 12 : 0);
+
+    const busCenterOff = hasBoth ? -(totalSubSpan * 0.45 + totalBusInnerW * 0.45 + 4) : 0;
+    const subCenterOff = hasBoth ? (totalBusInnerW * 0.45 + totalSubSpan * 0.45 + 4) : 0;
+
+    const offsets = {};
+    const busDividers = [];
+    let cur = busCenterOff - totalBusInnerW / 2;
+    busLines.forEach((l, idx) => {
+      const w = busLaneWidths[idx];
+      offsets[l.id] = { off: cur + w / 2, w };
+      cur += w;
+      if (idx < busLines.length - 1) {
+        busDividers.push(cur + laneGap / 2);
+        cur += laneGap;
+      }
+    });
+
+    subLines.forEach((l, idx) => {
+      offsets[l.id] = { off: subCenterOff + (idx - (subLines.length - 1) / 2) * 12.5, w: MODE_CONFIG.SUBWAY.laneW };
+    });
+
+    return { id1, id2, busLines, subLines, totalBusInnerW, busCenterOff, busDividers, offsets };
+  }
+
+  function getLineSegmentPx(lineId, stA, stB, excludeDrag = null) {
+    const rev = stA.id > stB.id;
+    const s1 = rev ? stB : stA;
+    const s2 = rev ? stA : stB;
+    const p1 = toPx(s1.wx, s1.wy), p2 = toPx(s2.wx, s2.wy);
+    const layout = getCorridorLayout(s1.id, s2.id, excludeDrag);
+    const off = layout.offsets[lineId]?.off || 0;
+
+    let ax = p1.x, ay = p1.y, bx = p2.x, by = p2.y;
+    if (off !== 0) {
+      const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len, ny = dx / len;
+      ax += nx * off; ay += ny * off; bx += nx * off; by += ny * off;
+    }
+    return rev ? { ax: bx, ay: by, bx: ax, by: ay } : { ax, ay, bx, by };
   }
 
   function getJoraengyiLobeCenters(cx, cy, count) {
@@ -1228,6 +1250,9 @@
     ctx.restore();
   }
 
+  // =========================================================================
+  // 8. 인터랙션 (역 이동, 노선 중간 드래그 환승역 생성, 권역명·역명 수정)
+  // =========================================================================
   let selectedLineId = null, selectedStationId = null, simSpeed = 1, flowPanelOpen = false, renamingZoneId = null;
 
   const hoverPreview = { active: false, zoneId: null, wx: 0, wy: 0, snapStation: null, snapOtherSegment: null, hoverLineId: null, hoverSegIdx: -1, hoverZoneTitleId: null, hoverStationId: null };
@@ -1268,13 +1293,11 @@
       for (let i = 0; i < line.stationIds.length - 1; i++) {
         const stA = stations.find(s => s.id === line.stationIds[i]), stB = stations.find(s => s.id === line.stationIds[i + 1]);
         if (!stA || !stB) continue;
-        const pts = getOctilinearSegmentPts(line.id, stA, stB);
-        if (Math.hypot(px - pts[0].x, py - pts[0].y) <= 20 || Math.hypot(px - pts[pts.length - 1].x, py - pts[pts.length - 1].y) <= 20) continue;
-        for (let k = 0; k < pts.length - 1; k++) {
-          const res = distToSegment(px, py, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y);
-          if (res.dist <= threshold && (!bestHit || (line.id === selectedLineId && bestHit.lineId !== selectedLineId) || res.dist < bestHit.dist)) {
-            bestHit = { lineId: line.id, segIdx: i, dist: res.dist, projX: res.projX, projY: res.projY };
-          }
+        const pts = getLineSegmentPx(line.id, stA, stB);
+        if (Math.hypot(px - pts.ax, py - pts.ay) <= 20 || Math.hypot(px - pts.bx, py - pts.by) <= 20) continue;
+        const res = distToSegment(px, py, pts.ax, pts.ay, pts.bx, pts.by);
+        if (res.dist <= threshold && res.t > 0.05 && res.t < 0.95 && (!bestHit || (line.id === selectedLineId && bestHit.lineId !== selectedLineId) || res.dist < bestHit.dist)) {
+          bestHit = { lineId: line.id, segIdx: i, dist: res.dist, projX: res.projX, projY: res.projY };
         }
       }
       if (bestHit && bestHit.lineId === selectedLineId) break;
@@ -1290,10 +1313,8 @@
     }
   }
 
-  // 수단별 강 횡단 제약 검증 (마을버스 도강 불가 + 간선/지하철 강 횡단 통행권 제한)
   function validateRiverConstraint(line, newWx, insertIndex = null) {
     if (!line.stationIds.length) return { ok: true };
-
     if (line.modeKey === 'VILLAGE') {
       const firstSt = stations.find(s => s.id === line.stationIds[0]);
       if (firstSt && ((firstSt.wx < RIVER_X) !== (newWx < RIVER_X))) {
@@ -1301,7 +1322,6 @@
       }
       return { ok: true };
     }
-
     const oldCross = countLineRiverCrossings(line.stationIds);
     const mockIds = [...line.stationIds], tempId = '__T__';
     let idx = insertIndex;
@@ -1330,10 +1350,10 @@
     const avail = getRemainingFleet(line.superMode, line.id);
     if (avail <= 0) {
       audio.playCancel();
-      showToast(`잔여 ${line.superMode === 'SUBWAY' ? '전동차' : '버스'}가 없습니다! 다른 노선 배차를 늘려 차량을 확보하세요.`);
+      showToast(`잔여 ${line.superMode === 'SUBWAY' ? '전동차' : '버스'}가 없습니다! 다른 노선 차량을 줄여 확보하세요.`);
       return false;
     }
-    if (getRequiredVehicles(line.headway) > avail) line.headway = getMinHeadwayForVehicles(avail);
+    if (line.vehicleCount > avail) line.vehicleCount = avail;
     return true;
   }
 
@@ -1704,7 +1724,7 @@
   };
 
   // =========================================================================
-  // 8. UI 동기화 (차량·교량 자원 표시, 노선·정류장 통계, 이동 그룹)
+  // 9. UI 동기화 (차량 증차 버튼, 노선·정류장 통계, 보유 자원 도크)
   // =========================================================================
   function showToast(msg) {
     const t = document.getElementById('toast');
@@ -1781,11 +1801,21 @@
     document.getElementById('lineStatPopularity').textContent = `${line.popularityPct}%`;
     document.getElementById('lineStatCongestion').textContent = line.congestionLabel;
 
-    document.getElementById('rngHeadway').value = line.headway;
-    document.getElementById('lblHeadway').textContent = `${line.headway}분 (${getRequiredVehicles(line.headway)}${line.superMode === 'SUBWAY' ? '편성' : '대'})`;
-    document.getElementById('rngFare').value = line.fare;
-    document.getElementById('lblFare').textContent = `${line.fare.toLocaleString()}원`;
+    const unit = line.superMode === 'SUBWAY' ? '편성' : '대';
+    const icon = line.superMode === 'SUBWAY' ? '🚇' : '🚌';
+    const rem = getRemainingFleet(line.superMode);
+    const lblLine = document.getElementById('lblFleetLine');
+    const lblAvail = document.getElementById('lblFleetAvail');
+    const btnM = document.getElementById('btnVehMinus');
+    const btnP = document.getElementById('btnVehPlus');
+    if (lblLine) lblLine.textContent = `${icon} 운행 차량: ${line.vehicleCount}${unit} (최대 ${MAX_VEHICLES_PER_LINE}${unit})`;
+    if (lblAvail) lblAvail.textContent = `도시 여유 ${line.superMode === 'SUBWAY' ? '전동차' : '버스'}: ${rem}${unit}`;
+    if (btnM) btnM.disabled = line.vehicleCount <= 1;
+    if (btnP) btnP.disabled = line.vehicleCount >= MAX_VEHICLES_PER_LINE || (line.stationIds.length >= 2 && rem <= 0);
   }
+
+  document.getElementById('btnVehMinus')?.addEventListener('click', () => adjustLineVehicles(-1));
+  document.getElementById('btnVehPlus')?.addEventListener('click', () => adjustLineVehicles(1));
 
   function renderFlowGroupsUI() {
     document.getElementById('flowCountBadge').textContent = activeFlowGroups.length;
@@ -1853,7 +1883,7 @@
     resDiv.className = 'mode-group';
     const remBus = getRemainingFleet('BUS'), remSub = getRemainingFleet('SUBWAY'), remRiver = getRemainingRiverCrossings();
     resDiv.innerHTML = `
-      <div class="mode-meta" title="배차 단축 및 신규 노선 개통에 투입 가능한 여유 차량">
+      <div class="mode-meta" title="노선에 추가 배치할 수 있는 여유 차량 수">
         <span class="mode-group-label">여유 차량</span>
         <span class="mode-remain-tag ${(remBus + remSub) === 0 ? 'zero' : ''}">🚌 ${remBus} · 🚇 ${remSub}</span>
       </div>
@@ -1867,30 +1897,9 @@
     openLinePanel(); openStationPopup(); renderFlowGroupsUI();
   }
 
-  document.getElementById('rngHeadway').addEventListener('input', e => {
-    const line = transitLines.find(l => l.id === selectedLineId);
-    if (!line) return;
-    let hw = Number(e.target.value);
-    const maxAvail = getRemainingFleet(line.superMode, line.id);
-    if (line.stationIds.length >= 2 && getRequiredVehicles(hw) > maxAvail) {
-      hw = getMinHeadwayForVehicles(Math.max(1, maxAvail));
-      e.target.value = hw;
-      showToast(`여유 ${line.superMode === 'SUBWAY' ? '전동차' : '버스'}가 부족합니다! (최대 ${maxAvail}${line.superMode === 'SUBWAY' ? '편성' : '대'})`);
-    }
-    line.headway = hw;
-    document.getElementById('lblHeadway').textContent = `${line.headway}분 (${getRequiredVehicles(line.headway)}${line.superMode === 'SUBWAY' ? '편성' : '대'})`;
-    recalculateAll();
-  });
   document.getElementById('lineNameInput').addEventListener('input', e => {
     const line = transitLines.find(l => l.id === selectedLineId), val = e.target.value.trim();
     if (line && val) { line.name = val; syncUI(); }
-  });
-  document.getElementById('rngFare').addEventListener('input', e => {
-    const line = transitLines.find(l => l.id === selectedLineId);
-    if (!line) return;
-    line.fare = Number(e.target.value);
-    document.getElementById('lblFare').textContent = `${line.fare.toLocaleString()}원`;
-    recalculateAll();
   });
   document.getElementById('undoStopBtn').onclick = () => {
     const line = transitLines.find(l => l.id === selectedLineId);
@@ -1912,7 +1921,7 @@
   document.getElementById('weekJumpBtn').onclick = () => triggerWeeklyReport();
 
   // =========================================================================
-  // 9. 렌더링 엔진 (조건부 동심원, 45°/90° 노선도, 곡선 3량 열차, 최상위 권역명)
+  // 10. 렌더링 엔진 (공용 다색 버스 도로 + 3D 튜브 지하철 + 조건부 동심원 + 최상위 배지)
   // =========================================================================
   const getStyleVar = name => getComputedStyle(document.body).getPropertyValue(name).trim();
   let pulsePhase = 0;
@@ -2062,75 +2071,158 @@
     });
   }
 
-  function traceRoundedPolyline(pathPts, offX = 0, offY = 0) {
-    ctx.beginPath();
-    ctx.moveTo(pathPts[0].x + offX, pathPts[0].y + offY);
-    if (pathPts.length === 2) { ctx.lineTo(pathPts[1].x + offX, pathPts[1].y + offY); return; }
-    for (let i = 1; i < pathPts.length - 1; i++) {
-      const prev = pathPts[i - 1], curr = pathPts[i], next = pathPts[i + 1];
-      const r = Math.min(16, Math.hypot(curr.x - prev.x, curr.y - prev.y) * 0.35, Math.hypot(next.x - curr.x, next.y - curr.y) * 0.35);
-      if (r >= 3) ctx.arcTo(curr.x + offX, curr.y + offY, next.x + offX, next.y + offY, r);
-      else ctx.lineTo(curr.x + offX, curr.y + offY);
-    }
-    const last = pathPts[pathPts.length - 1];
-    ctx.lineTo(last.x + offX, last.y + offY);
-  }
-
-  function drawStyledTrackPath(line, pathPts, isSel, isHov, dimmed) {
-    if (pathPts.length < 2) return;
-    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = dimmed ? 0.22 : 1.0;
+  // 지하철 3D 튜브 선분 렌더러
+  function drawSubwayTube(line, ax, ay, bx, by, isSel, isHov, dimmed) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = dimmed ? 0.22 : 1.0;
 
     if (isSel) {
-      traceRoundedPolyline(pathPts); ctx.lineWidth = 21 + Math.sin(pulsePhase * 4.5) * 3.5; ctx.strokeStyle = line.color; ctx.globalAlpha = 0.28; ctx.stroke();
-      traceRoundedPolyline(pathPts); ctx.lineWidth = line.superMode === 'SUBWAY' ? 17.5 : 14.5; ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = 0.85; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+      ctx.lineWidth = 21 + Math.sin(pulsePhase * 4.5) * 3.2; ctx.strokeStyle = line.color; ctx.globalAlpha = 0.28; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+      ctx.lineWidth = 17.5; ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = 0.85; ctx.stroke();
       ctx.globalAlpha = 1.0;
     } else if (isHov) {
-      traceRoundedPolyline(pathPts); ctx.lineWidth = line.superMode === 'SUBWAY' ? 17 : 14; ctx.strokeStyle = line.color; ctx.globalAlpha = 0.2; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+      ctx.lineWidth = 17; ctx.strokeStyle = line.color; ctx.globalAlpha = 0.2; ctx.stroke();
       ctx.globalAlpha = dimmed ? 0.35 : 1.0;
     }
 
-    if (line.superMode === 'SUBWAY') {
-      traceRoundedPolyline(pathPts); ctx.lineWidth = isSel ? 13.5 : 12; ctx.strokeStyle = '#1e2430'; ctx.stroke();
-      traceRoundedPolyline(pathPts); ctx.lineWidth = isSel ? 9.6 : 8.4; ctx.strokeStyle = line.color; ctx.stroke();
-      traceRoundedPolyline(pathPts, 0, 2.0); ctx.lineWidth = 2.2; ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.stroke();
-      traceRoundedPolyline(pathPts, 0, -2.1); ctx.lineWidth = 2.0; ctx.strokeStyle = 'rgba(255,255,255,0.46)'; ctx.stroke();
-      for (let i = 0; i < pathPts.length - 1; i++) {
-        const a = pathPts[i], b = pathPts[i + 1], dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
-        if (dist < 26) continue;
-        const ux = dx / dist, uy = dy / dist, nx = -uy, ny = ux;
-        for (let d = 18; d < dist - 16; d += 24) {
-          const rx = a.x + ux * d, ry = a.y + uy * d;
-          ctx.beginPath(); ctx.moveTo(rx - nx * 4, ry - ny * 4); ctx.lineTo(rx + nx * 4, ry + ny * 4);
-          ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,0.26)'; ctx.stroke();
-        }
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+    ctx.lineWidth = isSel ? 13.5 : 12.2; ctx.strokeStyle = '#1e2430'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+    ctx.lineWidth = isSel ? 9.6 : 8.5; ctx.strokeStyle = line.color; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ax, ay + 2.0); ctx.lineTo(bx, by + 2.0);
+    ctx.lineWidth = 2.2; ctx.strokeStyle = 'rgba(0,0,0,0.22)'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ax, ay - 2.1); ctx.lineTo(bx, by - 2.1);
+    ctx.lineWidth = 2.0; ctx.strokeStyle = 'rgba(255,255,255,0.46)'; ctx.stroke();
+
+    const dx = bx - ax, dy = by - ay, dist = Math.hypot(dx, dy);
+    if (dist >= 26) {
+      const ux = dx / dist, uy = dy / dist, nx = -uy, ny = ux;
+      for (let d = 18; d < dist - 16; d += 24) {
+        const rx = ax + ux * d, ry = ay + uy * d;
+        ctx.beginPath(); ctx.moveTo(rx - nx * 4, ry - ny * 4); ctx.lineTo(rx + nx * 4, ry + ny * 4);
+        ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,0.26)'; ctx.stroke();
       }
-    } else {
-      const isTrunk = line.modeKey === 'TRUNK';
-      traceRoundedPolyline(pathPts); ctx.lineWidth = (isTrunk ? 10.8 : 8.6) + (isSel ? 1.4 : 0); ctx.strokeStyle = '#333b48'; ctx.stroke();
-      traceRoundedPolyline(pathPts); ctx.lineWidth = (isTrunk ? 7.8 : 6.0) + (isSel ? 1.2 : 0); ctx.strokeStyle = line.color; ctx.stroke();
-      traceRoundedPolyline(pathPts); ctx.setLineDash(isTrunk ? [6, 6] : [4, 5]); ctx.lineWidth = isTrunk ? 1.4 : 1.1; ctx.strokeStyle = 'rgba(255,255,255,0.88)'; ctx.stroke();
-      ctx.setLineDash([]);
     }
     ctx.restore();
   }
 
-  function drawStyledVehicle(line, v, stFrom, stTo, dimmed) {
-    const pts = getOctilinearSegmentPts(line.id, stFrom, stTo);
-    const totalLen = samplePolylineAtDist(pts, 0).total;
-    const centerDist = v.t * totalLen;
-    const cs = samplePolylineAtDist(pts, centerDist);
-    v.px = cs.x; v.py = cs.y;
+  // ★ 공용 다색 버스 도로 렌더러 (같은 구간을 공유하는 모든 버스를 하나의 넓은 아스팔트 도로 안에 다색 차선으로 표현!)
+  function drawUnifiedBusCorridor(layout, st1, st2) {
+    const p1 = toPx(st1.wx, st1.wy), p2 = toPx(st2.wx, st2.wy);
+    const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const hasSelected = Boolean(selectedLineId && layout.busLines.some(l => l.id === selectedLineId));
+    const roadDimmed = Boolean(selectedLineId && !hasSelected);
+
+    const cx1 = p1.x + nx * layout.busCenterOff, cy1 = p1.y + ny * layout.busCenterOff;
+    const cx2 = p2.x + nx * layout.busCenterOff, cy2 = p2.y + ny * layout.busCenterOff;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    // 1) 선택 노선 외곽 맥동 하이라이트 (공용 도로 속 자기 차선만 강조)
+    if (hasSelected) {
+      const selLine = layout.busLines.find(l => l.id === selectedLineId);
+      const laneInfo = layout.offsets[selLine.id];
+      const lx1 = p1.x + nx * laneInfo.off, ly1 = p1.y + ny * laneInfo.off;
+      const lx2 = p2.x + nx * laneInfo.off, ly2 = p2.y + ny * laneInfo.off;
+      ctx.beginPath(); ctx.moveTo(lx1, ly1); ctx.lineTo(lx2, ly2);
+      ctx.lineWidth = laneInfo.w + 13 + Math.sin(pulsePhase * 4.5) * 3;
+      ctx.strokeStyle = selLine.color; ctx.globalAlpha = 0.28; ctx.stroke();
+      ctx.globalAlpha = 1.0;
+    }
+
+    // 2) 하나의 통합 아스팔트 도로 외곽 케이싱 (N개 버스 노선을 모두 감싸는 단일 도로)
+    ctx.globalAlpha = roadDimmed ? 0.24 : 1.0;
+    ctx.beginPath(); ctx.moveTo(cx1, cy1); ctx.lineTo(cx2, cy2);
+    ctx.lineWidth = layout.totalBusInnerW + 4.0;
+    ctx.strokeStyle = '#2f3744';
+    ctx.stroke();
+
+    // 3) 각 버스 노선의 고유 색상 차선 나란히 채우기
+    layout.busLines.forEach(l => {
+      const info = layout.offsets[l.id];
+      const isSel = selectedLineId === l.id;
+      const laneDimmed = Boolean(selectedLineId && !isSel);
+      const lx1 = p1.x + nx * info.off, ly1 = p1.y + ny * info.off;
+      const lx2 = p2.x + nx * info.off, ly2 = p2.y + ny * info.off;
+
+      ctx.save();
+      ctx.globalAlpha = laneDimmed ? 0.28 : 1.0;
+      if (isSel) {
+        ctx.beginPath(); ctx.moveTo(lx1, ly1); ctx.lineTo(lx2, ly2);
+        ctx.lineWidth = info.w + 3.2; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(lx1, ly1); ctx.lineTo(lx2, ly2);
+      ctx.lineWidth = info.w; ctx.strokeStyle = l.color; ctx.stroke();
+      ctx.restore();
+    });
+
+    // 4) 차선 구분선 (1개 노선이면 중앙 점선 / 2개 이상이면 각 노선 색상 차선 사이에 흰색 점선 차선!)
+    ctx.save();
+    ctx.globalAlpha = roadDimmed ? 0.22 : 0.90;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    if (layout.busLines.length === 1) {
+      const isTrunk = layout.busLines[0].modeKey === 'TRUNK';
+      ctx.beginPath(); ctx.moveTo(cx1, cy1); ctx.lineTo(cx2, cy2);
+      ctx.setLineDash(isTrunk ? [6, 6] : [4, 5]);
+      ctx.lineWidth = isTrunk ? 1.4 : 1.1;
+      ctx.stroke();
+    } else {
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.3;
+      layout.busDividers.forEach(divOff => {
+        ctx.beginPath();
+        ctx.moveTo(p1.x + nx * divOff, p1.y + ny * divOff);
+        ctx.lineTo(p2.x + nx * divOff, p2.y + ny * divOff);
+        ctx.stroke();
+      });
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  // 드래그 중인 단일 노선 고무줄 도로/튜브 렌더링
+  function drawDraggedRubberBand(line, pA, midPt, pB) {
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const trace = () => { ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(midPt.x, midPt.y); ctx.lineTo(pB.x, pB.y); };
+    if (line.superMode === 'SUBWAY') {
+      trace(); ctx.lineWidth = 13.5; ctx.strokeStyle = '#1e2430'; ctx.stroke();
+      trace(); ctx.lineWidth = 9.2; ctx.strokeStyle = line.color; ctx.stroke();
+    } else {
+      const w = MODE_CONFIG[line.modeKey].laneW;
+      trace(); ctx.lineWidth = w + 4; ctx.strokeStyle = '#2f3744'; ctx.stroke();
+      trace(); ctx.lineWidth = w; ctx.strokeStyle = line.color; ctx.stroke();
+      trace(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  function drawStyledVehicle(line, v, stFrom, stTo, dimmed, excludeDrag) {
+    const pts = getLineSegmentPx(line.id, stFrom, stTo, excludeDrag);
+    const dx = pts.bx - pts.ax, dy = pts.by - pts.ay, segLen = Math.hypot(dx, dy) || 1;
+    const ux = dx / segLen, uy = dy / segLen, ang = Math.atan2(dy, dx);
+    const vx = pts.ax + dx * v.t, vy = pts.ay + dy * v.t;
+    v.px = vx; v.py = vy;
 
     ctx.save(); ctx.globalAlpha = dimmed ? 0.25 : 1.0;
     if (line.superMode === 'SUBWAY') {
-      const carLen = 12.8, carW = 8.0, pitch = 14.5;
+      const carLen = 12.6, carW = 8.0, pitch = 14.4;
       for (let cIdx = -1; cIdx <= 1; cIdx++) {
-        const s = samplePolylineAtDist(pts, centerDist + cIdx * pitch);
+        const d = Math.max(0, Math.min(segLen, v.t * segLen + cIdx * pitch));
+        const cx = pts.ax + ux * d, cy = pts.ay + uy * d;
         if (cIdx < 1) {
-          const j = samplePolylineAtDist(pts, centerDist + (cIdx + 0.5) * pitch);
-          ctx.save(); ctx.translate(j.x, j.y); ctx.rotate(j.ang); ctx.fillStyle = '#1f2937'; ctx.fillRect(-2.2, -2.9, 4.4, 5.8); ctx.restore();
+          const jd = Math.max(0, Math.min(segLen, v.t * segLen + (cIdx + 0.5) * pitch));
+          ctx.save(); ctx.translate(pts.ax + ux * jd, pts.ay + uy * jd); ctx.rotate(ang); ctx.fillStyle = '#1f2937'; ctx.fillRect(-2.2, -2.9, 4.4, 5.8); ctx.restore();
         }
-        ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.ang);
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang);
         ctx.fillStyle = '#f8fafc'; ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.roundRect(-carLen / 2, -carW / 2, carLen, carW, [cIdx === -1 ? 4 : 1.5, cIdx === 1 ? 4.5 : 1.5, cIdx === 1 ? 4.5 : 1.5, cIdx === -1 ? 4 : 1.5]); ctx.fill(); ctx.stroke();
         ctx.fillStyle = line.color; ctx.fillRect(-carLen / 2 + 1.2, -2, carLen - 2.4, 4);
@@ -2144,22 +2236,22 @@
         ctx.restore();
       }
     } else if (line.modeKey === 'TRUNK') {
-      ctx.translate(cs.x, cs.y); ctx.rotate(cs.ang);
-      const len = 20.5, bw = 8.6;
+      ctx.translate(vx, vy); ctx.rotate(ang);
+      const len = 20.0, bw = 8.4;
       ctx.fillStyle = line.color; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.roundRect(-len / 2, -bw / 2, len, bw, 3); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.roundRect(len / 2 - 4, -bw / 2 + 1.3, 2.6, bw - 2.6, 1); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.beginPath(); ctx.roundRect(-4.2, -2.3, 7.2, 4.6, 1.4); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.beginPath(); ctx.roundRect(-4.2, -2.2, 7.0, 4.4, 1.4); ctx.fill();
       ctx.fillStyle = '#1e293b'; ctx.fillRect(-len / 2 + 1.4, -bw / 2 + 1.6, 1.4, bw - 3.2);
-      ctx.fillStyle = '#fef08a'; ctx.fillRect(len / 2 - 1, -bw / 2 + 1.2, 1, 1.7); ctx.fillRect(len / 2 - 1, bw / 2 - 2.9, 1, 1.7);
+      ctx.fillStyle = '#fef08a'; ctx.fillRect(len / 2 - 1, -bw / 2 + 1.2, 1, 1.6); ctx.fillRect(len / 2 - 1, bw / 2 - 2.8, 1, 1.6);
     } else {
-      ctx.translate(cs.x, cs.y); ctx.rotate(cs.ang);
-      const len = 14.8, bw = 8.0;
+      ctx.translate(vx, vy); ctx.rotate(ang);
+      const len = 14.4, bw = 7.8;
       ctx.fillStyle = line.color; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.roundRect(-len / 2, -bw / 2, len, bw, 3.5); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.roundRect(len / 2 - 3.6, -bw / 2 + 1.3, 2.3, bw - 2.6, 1.1); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.roundRect(-3.8, -2, 4.8, 4, 1.3); ctx.fill();
-      ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(len / 2 - 0.6, -2, 0.85, 0, Math.PI * 2); ctx.arc(len / 2 - 0.6, 2, 0.85, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.roundRect(len / 2 - 3.5, -bw / 2 + 1.3, 2.2, bw - 2.6, 1.1); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.roundRect(-3.8, -1.9, 4.6, 3.8, 1.3); ctx.fill();
+      ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(len / 2 - 0.6, -1.9, 0.85, 0, Math.PI * 2); ctx.arc(len / 2 - 0.6, 1.9, 0.85, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -2174,9 +2266,11 @@
       grp.segments.forEach(seg => {
         const stA = stations.find(s => s.id === seg.fromSt), stB = stations.find(s => s.id === seg.toSt);
         if (!stA || !stB) return;
-        const pts = getOctilinearSegmentPts(seg.lineId, stA, stB);
-        traceRoundedPolyline(pts); ctx.lineWidth = 16; ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.stroke();
-        traceRoundedPolyline(pts); ctx.setLineDash([10, 14]); ctx.lineDashOffset = -flowAnimOffset; ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff'; ctx.stroke(); ctx.setLineDash([]);
+        const pts = getLineSegmentPx(seg.lineId, stA, stB);
+        ctx.beginPath(); ctx.moveTo(pts.ax, pts.ay); ctx.lineTo(pts.bx, pts.by);
+        ctx.lineWidth = 15; ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(pts.ax, pts.ay); ctx.lineTo(pts.bx, pts.by);
+        ctx.setLineDash([10, 14]); ctx.lineDashOffset = -flowAnimOffset; ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff'; ctx.stroke(); ctx.setLineDash([]);
       });
     } else if (grp.type === 'CAR') {
       const zA = getZone(grp.fromZoneId), zB = getZone(grp.toZoneId);
@@ -2193,28 +2287,57 @@
     const isSegDrag = pointerState.down && pointerState.mode === 'SEGMENT_DRAG';
     const isRouteExt = pointerState.down && pointerState.mode === 'ROUTE_EXTEND_DRAG';
     const isStDrag = pointerState.down && pointerState.mode === 'STATION_DRAG';
+    const excludeDrag = isSegDrag ? { lineId: pointerState.lineId, segIdx: pointerState.segIdx } : null;
     const activeLine = transitLines.find(l => l.id === selectedLineId);
 
-    const nonSel = transitLines.filter(l => l.stationIds.length >= 2 && l.id !== selectedLineId);
-    const selObj = transitLines.find(l => l.stationIds.length >= 2 && l.id === selectedLineId);
-    const drawOrder = [...nonSel.filter(l => l.superMode === 'SUBWAY'), ...nonSel.filter(l => l.superMode === 'BUS'), ...(selObj ? [selObj] : [])];
-
-    drawOrder.forEach(l => {
-      const isSel = selectedLineId === l.id, dimmed = Boolean(selectedLineId && !isSel);
-      const isHov = hoverPreview.hoverLineId === l.id || hoverPreview.snapOtherSegment?.lineId === l.id;
+    // 모든 고유 구간(canonical corridor) 수집
+    const uniqueCorridors = new Map();
+    transitLines.filter(l => l.stationIds.length >= 2).forEach(l => {
       for (let i = 0; i < l.stationIds.length - 1; i++) {
-        const stA = stations.find(s => s.id === l.stationIds[i]), stB = stations.find(s => s.id === l.stationIds[i + 1]);
-        if (!stA || !stB) continue;
-        let pathPts;
-        if (isSegDrag && pointerState.lineId === l.id && pointerState.segIdx === i) {
+        if (excludeDrag && excludeDrag.lineId === l.id && excludeDrag.segIdx === i) continue;
+        const a = l.stationIds[i], b = l.stationIds[i + 1];
+        const id1 = a < b ? a : b, id2 = a < b ? b : a;
+        const key = `${id1}_${id2}`;
+        if (!uniqueCorridors.has(key)) uniqueCorridors.set(key, { id1, id2 });
+      }
+    });
+
+    // 1) 지하철 튜브 먼저 렌더링 (지하 레이어)
+    uniqueCorridors.forEach(({ id1, id2 }) => {
+      const st1 = stations.find(s => s.id === id1), st2 = stations.find(s => s.id === id2);
+      if (!st1 || !st2) return;
+      const layout = getCorridorLayout(id1, id2, excludeDrag);
+      layout.subLines.forEach(l => {
+        const pts = getLineSegmentPx(l.id, st1, st2, excludeDrag);
+        const isSel = selectedLineId === l.id;
+        const dimmed = Boolean(selectedLineId && !isSel);
+        const isHov = hoverPreview.hoverLineId === l.id || hoverPreview.snapOtherSegment?.lineId === l.id;
+        drawSubwayTube(l, pts.ax, pts.ay, pts.bx, pts.by, isSel, isHov, dimmed);
+      });
+    });
+
+    // 2) 공용 다색 버스 도로 렌더링 (지상 레이어 — 겹치는 버스는 하나의 넓은 다색 도로로 통합!)
+    uniqueCorridors.forEach(({ id1, id2 }) => {
+      const st1 = stations.find(s => s.id === id1), st2 = stations.find(s => s.id === id2);
+      if (!st1 || !st2) return;
+      const layout = getCorridorLayout(id1, id2, excludeDrag);
+      if (layout.busLines.length > 0) drawUnifiedBusCorridor(layout, st1, st2);
+    });
+
+    // 3) 현재 중간 드래그 중인 노선 고무줄 렌더링
+    if (isSegDrag) {
+      const dLine = transitLines.find(l => l.id === pointerState.lineId);
+      if (dLine) {
+        const stA = stations.find(s => s.id === dLine.stationIds[pointerState.segIdx]);
+        const stB = stations.find(s => s.id === dLine.stationIds[pointerState.segIdx + 1]);
+        if (stA && stB) {
           const snapPt = hoverPreview.snapStation ? toPx(hoverPreview.snapStation.wx, hoverPreview.snapStation.wy)
             : hoverPreview.snapOtherSegment ? { x: hoverPreview.snapOtherSegment.projX, y: hoverPreview.snapOtherSegment.projY }
             : { x: pointerState.currX, y: pointerState.currY };
-          pathPts = [toPx(stA.wx, stA.wy), snapPt, toPx(stB.wx, stB.wy)];
-        } else pathPts = getOctilinearSegmentPts(l.id, stA, stB);
-        drawStyledTrackPath(l, pathPts, isSel, isHov, dimmed);
+          drawDraggedRubberBand(dLine, toPx(stA.wx, stA.wy), snapPt, toPx(stB.wx, stB.wy));
+        }
       }
-    });
+    }
 
     drawHighlightedFlowStream(dt);
 
@@ -2230,7 +2353,12 @@
       }
     }
 
-    drawOrder.forEach(l => {
+    // 4) 차량 업데이트 & 렌더링
+    const vehOrder = [
+      ...transitLines.filter(l => l.stationIds.length >= 2 && l.id !== selectedLineId),
+      ...transitLines.filter(l => l.stationIds.length >= 2 && l.id === selectedLineId)
+    ];
+    vehOrder.forEach(l => {
       const dimmed = Boolean(selectedLineId && selectedLineId !== l.id), maxSeg = l.stationIds.length - 1;
       l.vehicles.forEach(v => {
         if (v.segIdx >= maxSeg) v.segIdx = maxSeg - 1;
@@ -2250,10 +2378,11 @@
             }
           }
         }
-        drawStyledVehicle(l, v, stFrom, stTo, dimmed);
+        drawStyledVehicle(l, v, stFrom, stTo, dimmed, excludeDrag);
       });
     });
 
+    // 5) 정류장 & 조랭이떡 환승역
     stations.forEach(st => {
       const p = toPx(st.wx, st.wy), stLines = st.lines.map(lid => transitLines.find(l => l.id === lid)).filter(Boolean);
       const isHub = stLines.length >= 2, isDragged = isStDrag && pointerState.stationId === st.id, isSelSt = selectedStationId === st.id;
@@ -2293,6 +2422,7 @@
       }
     });
 
+    // 6) 고스트 미리보기
     const ghostLine = (isSegDrag || isRouteExt) ? transitLines.find(l => l.id === pointerState.lineId) : activeLine;
     if (!isStDrag && hoverPreview.active && ghostLine) {
       const gp = toPx(hoverPreview.wx, hoverPreview.wy);
@@ -2331,7 +2461,7 @@
   }
 
   // =========================================================================
-  // 10. 메인 루프
+  // 11. 메인 루프
   // =========================================================================
   const days = ['월', '화', '수', '목', '금', '토', '일'];
   let lastT = performance.now();
